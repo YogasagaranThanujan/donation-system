@@ -1,0 +1,352 @@
+/* ==========================================
+   Global Reset & Base Styles
+   ========================================== */
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+    background-color: #f1f5f9;
+    color: #1e293b;
+    line-height: 1.6;
+    padding: 30px 20px;
+}
+
+/* ==========================================
+   Layout Containers & Cards
+   ========================================== */
+.container {
+    max-width: 900px;
+    margin: 0 auto;
+    background: #ffffff;
+    padding: 40px;
+    border-radius: 12px;
+    box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.05);
+}
+
+.card, .campaign-card {
+    background: #ffffff;
+    padding: 24px;
+    border-radius: 10px;
+    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.02), 0 2px 4px -2px rgba(0, 0, 0, 0.02);
+    margin-bottom: 24px;
+    border: 1px solid #e2e8f0;
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.card:hover, .campaign-card:hover {
+    box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.05), 0 4px 6px -4px rgba(0, 0, 0, 0.05);
+}
+
+/* ==========================================
+   Navigation & Headers
+   ========================================== */
+.header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: #ffffff;
+    padding: 24px 32px;
+    border-radius: 12px;
+    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.02);
+    margin-bottom: 24px;
+    border: 1px solid #e2e8f0;
+}
+
+h2, h3 {
+    color: #0f172a;
+    font-weight: 700;
+}
+
+h2 {
+    font-size: 24px;
+    letter-spacing: -0.025em;
+}
+
+h3 {
+    font-size: 18px;
+    letter-spacing: -0.015em;
+    margin-bottom: 12px;
+}
+
+.nav-links a {
+    margin-left: 20px;
+    text-decoration: none;
+    color: #2563eb;
+    font-weight: 600;
+    font-size: 14px;
+    transition: color 0.15s ease;
+}
+
+.nav-links a:hover {
+    color: #1d4ed8;
+    text-decoration: underline;
+}
+
+/* ==========================================
+   Forms & Inputs
+   ========================================== */
+.form-group {
+    margin-bottom: 20px;
+}
+
+label {
+    display: block;
+    margin-bottom: 8px;
+    color: #475569;
+    font-weight: 600;
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+
+input[type="text"],
+input[type="email"],
+input[type="password"],
+input[type="number"],
+input[type="date"],
+select,
+textarea {
+    width: 100%;
+    padding: 12px 14px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    font-size: 14px;
+    font-family: inherit;
+    color: #1e293b;
+    background-color: #f8fafc;
+    transition: all 0.2s ease;
+}
+
+input:hover, select:hover, textarea:hover {
+    border-color: #94a3b8;
+}
+
+input:focus, select:focus, textarea:focus {
+    outline: none;
+    border-color: #2563eb;
+    background-color: #ffffff;
+    box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.1);
+}
+
+textarea {
+    resize: vertical;
+    height: 110px;
+}
+
+.allocation-row {
+    display: flex;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.allocation-row input {
+    flex: 1;
+}
+
+/* ==========================================
+   Buttons
+   ========================================== */
+button, .btn, .btn-submit, .btn-donate, .btn-approve {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px 20px;
+    background-color: #2563eb;
+    border: none;
+    color: #ffffff;
+    font-size: 14px;
+    font-weight: 600;
+    border-radius: 8px;
+    cursor: pointer;
+    text-decoration: none;
+    text-align: center;
+    transition: background-color 0.2s ease, transform 0.1s ease;
+}
+
+button:hover, .btn:hover, .btn-submit:hover, .btn-donate:hover, .btn-approve:hover {
+    background-color: #1d4ed8;
+}
+
+button:active, .btn:active {
+    transform: scale(0.98);
+}
+
+.btn-success, .btn-donate, .btn-approve {
+    background-color: #16a34a;
+}
+.btn-success:hover, .btn-donate:hover, .btn-approve:hover {
+    background-color: #15803d;
+}
+
+.btn-danger, .btn-reject, .logout-btn {
+    background-color: #dc2626;
+}
+.btn-danger:hover, .btn-reject:hover, .logout-btn:hover {
+    background-color: #b91c1c;
+}
+
+.btn-secondary, .btn-doc {
+    background-color: #0891b2;
+}
+.btn-secondary:hover, .btn-doc:hover {
+    background-color: #0e7490;
+}
+
+.logout-btn {
+    padding: 6px 14px;
+    font-size: 13px;
+    border-radius: 6px;
+}
+
+/* ==========================================
+   Tables
+   ========================================== */
+table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    margin-top: 16px;
+    background: #ffffff;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid #e2e8f0;
+}
+
+th, td {
+    padding: 14px 16px;
+    border-bottom: 1px solid #e2e8f0;
+    text-align: left;
+    font-size: 14px;
+}
+
+th {
+    background-color: #f8fafc;
+    color: #475569;
+    font-weight: 600;
+    text-transform: uppercase;
+    font-size: 12px;
+    letter-spacing: 0.05em;
+}
+
+tr:last-child td {
+    border-bottom: none;
+}
+
+tr:hover td {
+    background-color: #f8fafc;
+}
+
+/* ==========================================
+   Progress Bar & Stats Grid
+   ========================================== */
+.progress-bar-container {
+    background: #e2e8f0;
+    border-radius: 9999px;
+    height: 12px;
+    width: 100%;
+    margin: 16px 0;
+    overflow: hidden;
+}
+
+.progress-bar {
+    background: linear-gradient(90deg, #16a34a, #22c55e);
+    height: 100%;
+    border-radius: 9999px;
+    transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.stats-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+    margin: 24px 0;
+    background: #f8fafc;
+    padding: 20px;
+    border-radius: 10px;
+    text-align: center;
+    border: 1px solid #e2e8f0;
+}
+
+.stat-box h4 {
+    margin: 0 0 6px 0;
+    color: #64748b;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+
+.stat-box p {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 700;
+    color: #0f172a;
+}
+
+.details-grid {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 16px;
+    font-size: 14px;
+    color: #475569;
+    font-weight: 500;
+}
+
+/* ==========================================
+   Messages, Badges & Boxes
+   ========================================== */
+.message {
+    padding: 14px 16px;
+    margin-bottom: 24px;
+    background: #dcfce7;
+    color: #166534;
+    border: 1px solid #bbf7d0;
+    border-radius: 8px;
+    text-align: center;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.message.error, .error {
+    background: #fee2e2;
+    color: #991b1b;
+    border-color: #fecaca;
+}
+
+.badge-pending { color: #854d0e; background: #fef9c3; padding: 4px 10px; border-radius: 9999px; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+.badge-approved { color: #166534; background: #dcfce7; padding: 4px 10px; border-radius: 9999px; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+.badge-rejected { color: #991b1b; background: #fee2e2; padding: 4px 10px; border-radius: 9999px; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+
+.allocations-box {
+    background: #f8fafc;
+    padding: 16px;
+    border-radius: 8px;
+    margin-top: 16px;
+    font-size: 14px;
+    border: 1px solid #e2e8f0;
+}
+
+.expense-form {
+    background: #f8fafc;
+    padding: 20px;
+    border-radius: 8px;
+    margin-top: 16px;
+    border: 1px solid #e2e8f0;
+}
+
+.no-data {
+    text-align: center;
+    color: #64748b;
+    padding: 40px;
+    background: #ffffff;
+    border-radius: 10px;
+    font-size: 15px;
+    border: 1px solid #e2e8f0;
+}
+
+.nav-links {
+    margin-bottom: 20px;
+}
