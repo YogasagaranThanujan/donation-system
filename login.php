@@ -9,34 +9,28 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $password = $_POST['password'];
 
     if (!empty($email) && !empty($password)) {
-        // Fetch user from database
         $stmt = $pdo->prepare("SELECT * FROM users WHERE email = ?");
         $stmt->execute([$email]);
         $user = $stmt->fetch();
 
         if ($user && password_verify($password, $user['password'])) {
-            // Set session variables
-            $_SESSION['user_id'] = $user['id'];
-            $_SESSION['name'] = $user['name'];
-            $_SESSION['email'] = $user['email'];
-            $_SESSION['role'] = $user['role'];
+            if ($user['status'] === 'pending') {
+                $message = "Your account is pending administrator approval.";
+            } elseif ($user['status'] === 'rejected') {
+                $message = "Your registration was rejected by an administrator.";
+            } else {
+                $_SESSION['user_id'] = $user['id'];
+                $_SESSION['name'] = $user['name'];
+                $_SESSION['email'] = $user['email'];
+                $_SESSION['role'] = $user['role'];
 
-            // Redirect based on role
-            switch ($user['role']) {
-                case 'admin':
+                if ($user['role'] === 'admin') {
                     header("Location: admin_dashboard.php");
-                    break;
-                case 'organization':
-                case 'requester':
-                    header("Location: dashboard.php");
-                    break;
-                case 'donor':
+                } else {
                     header("Location: index.php");
-                    break;
-                default:
-                    header("Location: dashboard.php");
+                }
+                exit();
             }
-            exit();
         } else {
             $message = "Invalid email or password.";
         }
@@ -45,48 +39,45 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     }
 }
 ?>
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Login - Donation & Fundraising System</title>
+    <title>Login - OpenHands</title>
     <link rel="stylesheet" href="style.css">
-    <style>
-        body { font-family: Arial, sans-serif; background-color: #f4f7f6; margin: 0; padding: 50px; }
-        .container { max-width: 400px; background: white; padding: 30px; border-radius: 8px; box-shadow: 0px 4px 10px rgba(0,0,0,0.1); margin: auto; }
-        h2 { text-align: center; color: #333; }
-        .form-group { margin-bottom: 15px; }
-        label { display: block; margin-bottom: 5px; color: #666; }
-        input { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
-        button { width: 100%; padding: 10px; background-color: #007bff; border: none; color: white; font-size: 16px; border-radius: 4px; cursor: pointer; }
-        button:hover { background-color: #0056b3; }
-        .message { text-align: center; margin-bottom: 15px; color: #d9534f; }
-        .link { text-align: center; margin-top: 15px; }
-    </style>
 </head>
-<body>
+<body class="login-page">
+<div class="auth-card auth-card-sm">
+    <div class="auth-top-bar">
+        <a href="index.php" class="btn btn-xs">Back to Home</a>
+    </div>
 
-<div class="container">
-    <h2>User Login</h2>
-    <?php if (!empty($message)) echo "<div class='message'>$message</div>"; ?>
-    
+    <div class="auth-brand-header">
+        <div class="auth-logo-badge">
+            <img src="Images/Logo.jpg" alt="OpenHands Logo">
+        </div>
+        <h1 class="auth-brand-title">OpenHands</h1>
+        <span class="auth-brand-tagline">Every Helping Hand Matters</span>
+        <p class="auth-subtext">Welcome back to our caring family — sign in to continue</p>
+    </div>
+
+    <?php if (!empty($message)) echo "<div class='message error'>" . htmlspecialchars($message) . "</div>"; ?>
+
     <form action="login.php" method="POST">
         <div class="form-group">
             <label>Email Address</label>
-            <input type="email" name="email" required>
+            <input type="email" name="email" required placeholder="name@example.com">
         </div>
         <div class="form-group">
             <label>Password</label>
-            <input type="password" name="password" required>
+            <input type="password" name="password" required placeholder="********">
         </div>
-        <button type="submit">Login</button>
+        <button type="submit" class="btn-login-submit">Login to Account</button>
     </form>
-    
-    <div class="link">
-        <p>Don't have an account? <a href="register.php">Register here</a></p>
+
+    <div class="auth-footer-links">
+        <p class="text-muted">Don't have an account? <a href="register.php" class="auth-link">Register here</a></p>
     </div>
 </div>
-
 </body>
 </html>

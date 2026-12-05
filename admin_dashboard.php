@@ -1,37 +1,336 @@
 <?php
 session_start();
 require_once 'db.php';
+require_once 'ui_widgets.php';
 
-// Check if user is logged in as admin
 if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'admin') {
     header("Location: login.php");
     exit();
 }
 
 $message = "";
+$search_camp = trim($_GET['search_camp'] ?? '');
+$search_user = trim($_GET['search_user'] ?? '');
 
-// Handle Approve / Reject actions
+// Helper to preserve active search parameters on redirect/links
+function adminUrl(array $extra = []): string {
+    $params = [];
+    if (isset($_GET['search_camp']) && trim($_GET['search_camp']) !== '') {
+        $params['search_camp'] = trim($_GET['search_camp']);
+    }
+    if (isset($_GET['search_user']) && trim($_GET['search_user']) !== '') {
+        $params['search_user'] = trim($_GET['search_user']);
+    }
+    foreach ($extra as $k => $v) {
+        if ($v === null) {
+            unset($params[$k]);
+        } else {
+            $params[$k] = $v;
+        }
+    }
+    $qs = http_build_query($params);
+    return 'admin_dashboard.php' . ($qs !== '' ? '?' . $qs : '');
+}
+
+// Helper to render highlighted comparison rows
+function renderDiffLine(string $label, string $currentVal, string $proposedVal, bool $isTextarea = false): string {
+    $changed = ($currentVal !== $proposedVal);
+    $rowClass = $changed ? 'diff-row-changed' : 'diff-row-unchanged';
+    $badge = $changed ? ' <span class="diff-badge-changed">Changed</span>' : '';
+
+    $currFormatted = $isTextarea ? nl2br(htmlspecialchars($currentVal)) : htmlspecialchars($currentVal);
+    $propFormatted = $isTextarea ? nl2br(htmlspecialchars($proposedVal)) : htmlspecialchars($proposedVal);
+
+    if ($changed) {
+        return '<div class="' . $rowClass . '">'
+            . '<strong>' . htmlspecialchars($label) . ':</strong>' . $badge . '<br>'
+            . '<small class="diff-old-val">Old: ' . ($currFormatted !== '' ? $currFormatted : '<em>(empty)</em>') . '</small><br>'
+            . '<strong class="diff-new-val">New: ' . ($propFormatted !== '' ? $propFormatted : '<em>(empty)</em>') . '</strong>'
+            . '</div>';
+    }
+
+    return '<div class="' . $rowClass . '">'
+        . '<strong>' . htmlspecialchars($label) . ':</strong> ' . ($propFormatted !== '' ? $propFormatted : '<em>(empty)</em>')
+        . '</div>';
+}
+
+function renderImageDiffLine(string $label, ?string $currentImg, ?string $proposedImg): string {
+    $oldVal = (string)($currentImg ?? '');
+    $newVal = (string)($proposedImg ?? '');
+    $changed = ($oldVal !== $newVal);
+
+    $rowClass = $changed ? 'diff-row-changed' : 'diff-row-unchanged';
+    $badge = $changed ? ' <span class="diff-badge-changed">Changed</span>' : '';
+
+    $html = '<div class="' . $rowClass . '"><strong>' . htmlspecialchars($label) . ':</strong>' . $badge . '<br>';
+
+    if ($changed) {
+        $html .= '<div class="diff-img-compare">';
+        $html .= '<div><small class="diff-img-label-old">Old Image:</small><br>';
+        $html .= $oldVal !== ''
+            ? '<img src="' . htmlspecialchars($oldVal) . '" alt="Old Image" class="diff-thumb-old">'
+            : '<small class="text-muted"><em>(none)</em></small>';
+        $html .= '</div>';
+
+        $html .= '<div><small class="diff-img-label-new">New Image:</small><br>';
+        $html .= $newVal !== ''
+            ? '<img src="' . htmlspecialchars($newVal) . '" alt="New Image" class="diff-thumb-new">'
+            : '<small class="text-muted"><em>(none)</em></small>';
+        $html .= '</div></div>';
+    } else {
+        $html .= $newVal !== ''
+            ? '<img src="' . htmlspecialchars($newVal) . '" alt="Display Image" class="diff-thumb-neutral">'
+            : '<em>(none)</em>';
+    }
+
+    $html .= '</div>';
+    return $html;
+}
+
+function handleAdminCampaignImageUpload(string $fieldName, ?string $existingImage, string &$errorMsg): ?string {
+    if (!isset($_FILES[$fieldName]) || $_FILES[$fieldName]['error'] === UPLOAD_ERR_NO_FILE) {
+        return $existingImage;
+    }
+
+    if ($_FILES[$fieldName]['error'] !== UPLOAD_ERR_OK) {
+        $errorMsg = "Error uploading display image.";
+        return null;
+    }
+
+    $allowed_types = [
+        'image/jpeg' => 'jpg',
+        'image/png'  => 'png',
+        'image/webp' => 'webp',
+        'image/gif'  => 'gif'
+    ];
+
+    $finfo = new finfo(FILEINFO_MIME_TYPE);
+    $mime = $finfo->file($_FILES[$fieldName]['tmp_name']);
+
+    if (!isset($allowed_types[$mime])) {
+        $errorMsg = "Invalid image format. Allowed formats: JPG, PNG, WEBP, GIF.";
+        return null;
+    }
+
+    if ($_FILES[$fieldName]['size'] > 5 * 1024 * 1024) {
+        $errorMsg = "Display image size must be 5 MB or less.";
+        return null;
+    }
+
+    $upload_dir = 'uploads/campaigns';
+    if (!is_dir($upload_dir)) {
+        mkdir($upload_dir, 0775, true);
+    }
+
+    $filename = 'camp_' . time() . '_' . bin2hex(random_bytes(6)) . '.' . $allowed_types[$mime];
+    $target_path = $upload_dir . '/' . $filename;
+
+    if (!move_uploaded_file($_FILES[$fieldName]['tmp_name'], $target_path)) {
+        $errorMsg = "Failed to save uploaded display image.";
+        return null;
+    }
+
+    return $target_path;
+}
+
+// Handle POST Form Submissions
+if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+    if (isset($_POST['action']) && $_POST['action'] == 'edit_campaign') {
+        $camp_id = $_POST['campaign_id'];
+        $title = trim($_POST['title']);
+        $description = trim($_POST['description']);
+        $target_amount = trim($_POST['target_amount']);
+        $start_date = !empty($_POST['start_date']) ? $_POST['start_date'] : null;
+        $end_date = !empty($_POST['end_date']) ? $_POST['end_date'] : null;
+
+        if ($start_date && $end_date && $end_date < $start_date) {
+            $message = "Error updating campaign: End date cannot be earlier than start date.";
+        } else {
+            try {
+                $cur_stmt = $pdo->prepare("
+                    SELECT c.campaign_image, hr.campaign_image AS req_image
+                    FROM campaigns c
+                    LEFT JOIN help_requests hr ON c.help_request_id = hr.id
+                    WHERE c.id = ?
+                ");
+                $cur_stmt->execute([$camp_id]);
+                $cur_row = $cur_stmt->fetch();
+                $existing_img = $cur_row['campaign_image'] ?? ($cur_row['req_image'] ?? null);
+
+                $upload_err = "";
+                $new_img = handleAdminCampaignImageUpload('campaign_image', $existing_img, $upload_err);
+
+                if (!empty($upload_err)) {
+                    $message = $upload_err;
+                } else {
+                    $stmt = $pdo->prepare("UPDATE campaigns SET title = ?, description = ?, target_amount = ?, start_date = ?, end_date = ?, campaign_image = ? WHERE id = ?");
+                    $stmt->execute([$title, $description, $target_amount, $start_date, $end_date, $new_img, $camp_id]);
+                    $message = "Campaign updated successfully!";
+                }
+            } catch (Exception $e) {
+                $message = "Error updating campaign: " . $e->getMessage();
+            }
+        }
+    } elseif (isset($_POST['action']) && $_POST['action'] == 'add_user') {
+        $name = trim($_POST['name']);
+        $email = trim($_POST['email']);
+        $password = password_hash($_POST['password'], PASSWORD_DEFAULT);
+        $role = $_POST['role'];
+
+        try {
+            $stmt = $pdo->prepare("INSERT INTO users (name, email, password, role, status) VALUES (?, ?, ?, ?, 'approved')");
+            $stmt->execute([$name, $email, $password, $role]);
+            $message = "New user created and approved successfully!";
+        } catch (Exception $e) {
+            $message = "Error creating user (Email might already exist): " . $e->getMessage();
+        }
+    }
+}
+
+// Handle GET Actions
 if (isset($_GET['action']) && isset($_GET['id'])) {
-    $request_id = $_GET['id'];
+    $id = $_GET['id'];
     $action = $_GET['action'];
 
-    if ($action == 'approve') {
+    if ($action == 'approve_profile_edit') {
         try {
             $pdo->beginTransaction();
+            $pe_stmt = $pdo->prepare("SELECT * FROM pending_profile_edits WHERE id = ? AND status = 'pending'");
+            $pe_stmt->execute([$id]);
+            $pe = $pe_stmt->fetch();
 
-            // 1. Get help request details
+            if ($pe) {
+                if (!empty($pe['password_hash'])) {
+                    $u_upd = $pdo->prepare("
+                        UPDATE users
+                        SET name = ?, email = ?, password = ?, nic_or_reg_no = ?, mobile_number = ?, address = ?
+                        WHERE id = ?
+                    ");
+                    $u_upd->execute([
+                        $pe['name'], $pe['email'], $pe['password_hash'], $pe['nic_or_reg_no'], $pe['mobile_number'], $pe['address'], $pe['user_id']
+                    ]);
+                } else {
+                    $u_upd = $pdo->prepare("
+                        UPDATE users
+                        SET name = ?, email = ?, nic_or_reg_no = ?, mobile_number = ?, address = ?
+                        WHERE id = ?
+                    ");
+                    $u_upd->execute([
+                        $pe['name'], $pe['email'], $pe['nic_or_reg_no'], $pe['mobile_number'], $pe['address'], $pe['user_id']
+                    ]);
+                }
+
+                $pe_done = $pdo->prepare("UPDATE pending_profile_edits SET status = 'approved' WHERE id = ?");
+                $pe_done->execute([$id]);
+
+                addNotification(
+                    $pdo,
+                    (int)$pe['user_id'],
+                    'Profile Edit Approved',
+                    'Your profile changes have been approved and applied to your account.',
+                    'dashboard.php'
+                );
+
+                $pdo->commit();
+                $message = "Pending profile edit approved and applied!";
+            } else {
+                $pdo->rollBack();
+                $message = "Profile edit request not found or already processed.";
+            }
+        } catch (Exception $e) {
+            $pdo->rollBack();
+            $message = "Error approving profile edit: " . $e->getMessage();
+        }
+    } elseif ($action == 'reject_profile_edit') {
+        $stmt = $pdo->prepare("UPDATE pending_profile_edits SET status = 'rejected' WHERE id = ? AND status = 'pending'");
+        if ($stmt->execute([$id])) {
+            $message = "Pending profile edit rejected.";
+        }
+    } elseif ($action == 'approve_campaign_edit') {
+        try {
+            $pdo->beginTransaction();
+            $ce_stmt = $pdo->prepare("SELECT * FROM pending_campaign_edits WHERE id = ? AND status = 'pending'");
+            $ce_stmt->execute([$id]);
+            $ce = $ce_stmt->fetch();
+
+            if ($ce) {
+                $c_upd = $pdo->prepare("
+                    UPDATE campaigns
+                    SET title = ?, description = ?, target_amount = ?, start_date = ?, end_date = ?, campaign_image = ?
+                    WHERE id = ?
+                ");
+                $c_upd->execute([
+                    $ce['title'], $ce['description'], $ce['target_amount'], $ce['start_date'], $ce['end_date'], $ce['campaign_image'], $ce['campaign_id']
+                ]);
+
+                $ce_done = $pdo->prepare("UPDATE pending_campaign_edits SET status = 'approved' WHERE id = ?");
+                $ce_done->execute([$id]);
+
+                addNotification(
+                    $pdo,
+                    (int)$ce['user_id'],
+                    'Campaign Edit Approved',
+                    'Your edits to campaign "' . $ce['title'] . '" have been approved.',
+                    'campaign_details.php?id=' . (int)$ce['campaign_id']
+                );
+
+                $pdo->commit();
+                $message = "Pending campaign edit approved and applied!";
+            } else {
+                $pdo->rollBack();
+                $message = "Campaign edit request not found or already processed.";
+            }
+        } catch (Exception $e) {
+            $pdo->rollBack();
+            $message = "Error approving campaign edit: " . $e->getMessage();
+        }
+    } elseif ($action == 'reject_campaign_edit') {
+        $stmt = $pdo->prepare("UPDATE pending_campaign_edits SET status = 'rejected' WHERE id = ? AND status = 'pending'");
+        if ($stmt->execute([$id])) {
+            $message = "Pending campaign edit rejected.";
+        }
+    } elseif ($action == 'approve_user') {
+        $stmt = $pdo->prepare("UPDATE users SET status = 'approved' WHERE id = ? AND status = 'pending'");
+        if ($stmt->execute([$id])) {
+            addNotification(
+                $pdo,
+                (int)$id,
+                'Account Approved',
+                'Your OpenHands account has been approved. You can now access all account features.',
+                'index.php'
+            );
+            $message = "User account approved successfully!";
+        }
+    } elseif ($action == 'reject_user') {
+        if ($id == $_SESSION['user_id']) {
+            $message = "Error: You cannot reject your own admin account!";
+        } else {
+            $stmt = $pdo->prepare("UPDATE users SET status = 'rejected' WHERE id = ? AND status = 'pending'");
+            if ($stmt->execute([$id])) {
+                $message = "User registration rejected.";
+            }
+        }
+    } elseif ($action == 'approve') {
+        try {
+            $pdo->beginTransaction();
             $stmt = $pdo->prepare("SELECT * FROM help_requests WHERE id = ?");
-            $stmt->execute([$request_id]);
+            $stmt->execute([$id]);
             $req = $stmt->fetch();
-
             if ($req && $req['status'] == 'pending') {
-                // 2. Update help request status to approved
                 $update_stmt = $pdo->prepare("UPDATE help_requests SET status = 'approved' WHERE id = ?");
-                $update_stmt->execute([$request_id]);
+                $update_stmt->execute([$id]);
 
-                // 3. Automatically create an active campaign from the approved request
-                $camp_stmt = $pdo->prepare("INSERT INTO campaigns (help_request_id, creator_id, title, description, target_amount, status) VALUES (?, ?, ?, ?, ?, 'active')");
-                $camp_stmt->execute([$req['id'], $req['user_id'], $req['title'], $req['description'], $req['target_amount']]);
+                $camp_stmt = $pdo->prepare("INSERT INTO campaigns (help_request_id, creator_id, title, description, target_amount, start_date, end_date, status, campaign_image) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)");
+                $camp_stmt->execute([$req['id'], $req['user_id'], $req['title'], $req['description'], $req['target_amount'], $req['start_date'], $req['end_date'], $req['campaign_image']]);
+                $newCampaignId = (int)$pdo->lastInsertId();
+
+                addNotification(
+                    $pdo,
+                    (int)$req['user_id'],
+                    'Help Request Approved',
+                    'Your help request "' . $req['title'] . '" has been approved and launched as an active campaign.',
+                    'campaign_details.php?id=' . $newCampaignId
+                );
 
                 $pdo->commit();
                 $message = "Help request successfully approved and launched as a campaign!";
@@ -45,75 +344,205 @@ if (isset($_GET['action']) && isset($_GET['id'])) {
         }
     } elseif ($action == 'reject') {
         $stmt = $pdo->prepare("UPDATE help_requests SET status = 'rejected' WHERE id = ?");
-        if ($stmt->execute([$request_id])) {
+        if ($stmt->execute([$id])) {
             $message = "Help request has been rejected.";
+        }
+    } elseif ($action == 'delete_campaign') {
+        $stmt = $pdo->prepare("DELETE FROM campaigns WHERE id = ?");
+        if ($stmt->execute([$id])) {
+            $message = "Campaign successfully deleted.";
+        }
+    } elseif ($action == 'delete_user') {
+        if ($id == $_SESSION['user_id']) {
+            $message = "Error: You cannot delete your own admin account!";
         } else {
-            $message = "Error rejecting request.";
+            $stmt = $pdo->prepare("DELETE FROM users WHERE id = ?");
+            if ($stmt->execute([$id])) {
+                $message = "User successfully deleted.";
+            }
         }
     }
 }
 
-// Fetch pending help requests with user info
-$pending_stmt = $pdo->query("
-    SELECT hr.*, u.name as requester_name, u.role as requester_role 
-    FROM help_requests hr 
-    JOIN users u ON hr.user_id = u.id 
-    WHERE hr.status = 'pending' 
-    ORDER BY hr.created_at DESC
-");
-$pending_requests = $pending_stmt->fetchAll();
-?>
+// Fetch Data
+$pending_requests = $pdo->query("SELECT hr.*, u.name as requester_name, u.role as requester_role FROM help_requests hr JOIN users u ON hr.user_id = u.id WHERE hr.status = 'pending' ORDER BY hr.created_at DESC")->fetchAll();
+$pending_users = $pdo->query("SELECT id, name, email, role, nic_or_reg_no, mobile_number, verification_document, created_at FROM users WHERE status = 'pending' ORDER BY created_at DESC")->fetchAll();
+$pending_profile_edits = $pdo->query("
+    SELECT
+        ppe.*,
+        u.name AS current_name,
+        u.email AS current_email,
+        u.nic_or_reg_no AS current_nic_or_reg_no,
+        u.mobile_number AS current_mobile_number,
+        u.address AS current_address,
+        u.role
+    FROM pending_profile_edits ppe
+    JOIN users u ON ppe.user_id = u.id
+    WHERE ppe.status = 'pending'
+    ORDER BY ppe.created_at DESC
+")->fetchAll();
+$pending_campaign_edits = $pdo->query("
+    SELECT
+        pce.*,
+        c.title AS current_title,
+        c.description AS current_description,
+        c.target_amount AS current_target_amount,
+        c.start_date AS current_start_date,
+        c.end_date AS current_end_date,
+        c.campaign_image AS current_campaign_image,
+        hr.campaign_image AS req_campaign_image,
+        u.name AS editor_name
+    FROM pending_campaign_edits pce
+    JOIN campaigns c ON pce.campaign_id = c.id
+    LEFT JOIN help_requests hr ON c.help_request_id = hr.id
+    JOIN users u ON pce.user_id = u.id
+    WHERE pce.status = 'pending'
+    ORDER BY pce.created_at DESC
+")->fetchAll();
 
+// Campaigns query (with optional search)
+$camp_sql = "
+    SELECT c.*, u.name as creator_name, hr.campaign_image as req_image
+    FROM campaigns c
+    JOIN users u ON c.creator_id = u.id
+    LEFT JOIN help_requests hr ON c.help_request_id = hr.id
+";
+$camp_params = [];
+if ($search_camp !== '') {
+    $camp_sql .= " WHERE (c.title LIKE ? OR c.description LIKE ? OR u.name LIKE ?)";
+    $camp_like = '%' . $search_camp . '%';
+    $camp_params = [$camp_like, $camp_like, $camp_like];
+}
+$camp_sql .= " ORDER BY c.created_at DESC";
+$camp_stmt = $pdo->prepare($camp_sql);
+$camp_stmt->execute($camp_params);
+$all_campaigns = $camp_stmt->fetchAll();
+
+// Users query (with optional search)
+$user_sql = "SELECT * FROM users";
+$user_params = [];
+if ($search_user !== '') {
+    $user_sql .= " WHERE (name LIKE ? OR email LIKE ? OR role LIKE ? OR nic_or_reg_no LIKE ? OR mobile_number LIKE ?)";
+    $user_like = '%' . $search_user . '%';
+    $user_params = [$user_like, $user_like, $user_like, $user_like, $user_like];
+}
+$user_sql .= " ORDER BY created_at DESC";
+$user_stmt = $pdo->prepare($user_sql);
+$user_stmt->execute($user_params);
+$all_users = $user_stmt->fetchAll();
+
+$all_donations = $pdo->query("
+    SELECT
+        d.id,
+        d.amount,
+        d.payment_method,
+        d.created_at,
+        u.name AS donor_name,
+        u.email AS donor_email,
+        c.id AS campaign_id,
+        c.title AS campaign_title
+    FROM donations d
+    JOIN users u ON d.donor_id = u.id
+    JOIN campaigns c ON d.campaign_id = c.id
+    ORDER BY d.created_at DESC, d.id DESC
+")->fetchAll();
+
+$total_donations_amount = 0;
+foreach ($all_donations as $don) {
+    $total_donations_amount += (float)$don['amount'];
+}
+
+// Check if editing a campaign
+$edit_campaign = null;
+if (isset($_GET['action']) && $_GET['action'] == 'edit_campaign_form' && isset($_GET['id'])) {
+    $edit_stmt = $pdo->prepare("
+        SELECT c.*, hr.campaign_image AS req_image
+        FROM campaigns c
+        LEFT JOIN help_requests hr ON c.help_request_id = hr.id
+        WHERE c.id = ?
+    ");
+    $edit_stmt->execute([$_GET['id']]);
+    $edit_campaign = $edit_stmt->fetch();
+}
+?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Admin Dashboard - Donation & Fundraising System</title>
+    <title>Admin Dashboard - Donation System</title>
     <link rel="stylesheet" href="style.css">
-    <style>
-        body { font-family: Arial, sans-serif; background-color: #f4f7f6; margin: 0; padding: 20px; }
-        .container { max-width: 1000px; background: white; padding: 30px; border-radius: 8px; box-shadow: 0px 4px 10px rgba(0,0,0,0.1); margin: auto; }
-        .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #ddd; padding-bottom: 15px; margin-bottom: 20px; }
-        h2, h3 { color: #333; margin: 0; }
-        .logout-btn { background: #dc3545; color: white; padding: 8px 15px; text-decoration: none; border-radius: 4px; }
-        .logout-btn:hover { background: #c82333; }
-        .message { padding: 10px; margin-bottom: 20px; background: #e2f0d9; color: #385723; border: 1px solid #c8e1b7; border-radius: 4px; text-align: center; }
-        table { width: 100%; border-collapse: collapse; margin-top: 15px; }
-        th, td { padding: 12px; border: 1px solid #ddd; text-align: left; }
-        th { background-color: #f8f9fa; }
-        .btn-approve { background: #28a745; color: white; padding: 6px 12px; text-decoration: none; border-radius: 4px; font-size: 14px; }
-        .btn-approve:hover { background: #218838; }
-        .btn-reject { background: #dc3545; color: white; padding: 6px 12px; text-decoration: none; border-radius: 4px; font-size: 14px; }
-        .btn-reject:hover { background: #c82333; }
-        .btn-doc { background: #17a2b8; color: white; padding: 6px 12px; text-decoration: none; border-radius: 4px; font-size: 14px; }
-        .btn-doc:hover { background: #138496; }
-        .no-data { text-align: center; color: #775; padding: 20px; }
-    </style>
 </head>
 <body>
-
-<div class="container">
+<div class="container container-wide">
     <div class="header">
         <h2>Admin Dashboard</h2>
-        <div>
-            <span>Welcome, <strong><?php echo htmlspecialchars($_SESSION['name']); ?></strong></span> | 
+        <div class="header-actions">
+            <span>Welcome, <strong><?php echo htmlspecialchars($_SESSION['name']); ?></strong></span>
+            <?php renderNotificationBell($notif_unread_count, $notif_items, true); ?>
+            <a href="reports.php" class="btn btn-secondary btn-sm">Reports</a>
+            <a href="index.php" class="btn btn-secondary btn-sm">View Portal</a>
             <a href="logout.php" class="logout-btn">Logout</a>
         </div>
     </div>
 
     <?php if (!empty($message)): ?>
-        <div class="message"><?php echo $message; ?></div>
+        <div class="message"><?php echo htmlspecialchars($message); ?></div>
     <?php endif; ?>
 
-    <h3>Pending Help Requests for Review</h3>
-    
+    <!-- EDIT CAMPAIGN MODAL / SECTION -->
+    <?php if ($edit_campaign): ?>
+        <?php $admin_edit_img = $edit_campaign['campaign_image'] ?? ($edit_campaign['req_image'] ?? ''); ?>
+        <div class="card card-edit-panel">
+            <h3>Edit Campaign #<?php echo $edit_campaign['id']; ?></h3>
+            <form action="<?php echo htmlspecialchars(adminUrl()); ?>" method="POST" enctype="multipart/form-data">
+                <input type="hidden" name="action" value="edit_campaign">
+                <input type="hidden" name="campaign_id" value="<?php echo $edit_campaign['id']; ?>">
+                <div class="form-group">
+                    <label>Campaign Title</label>
+                    <input type="text" name="title" value="<?php echo htmlspecialchars($edit_campaign['title']); ?>" required>
+                </div>
+                <div class="form-group">
+                    <label>Description</label>
+                    <textarea name="description" required><?php echo htmlspecialchars($edit_campaign['description']); ?></textarea>
+                </div>
+                <div class="form-group">
+                    <label>Target Amount (Rs.)</label>
+                    <input type="number" step="0.01" name="target_amount" value="<?php echo $edit_campaign['target_amount']; ?>" required>
+                </div>
+                <div class="allocation-row form-group">
+                    <div>
+                        <label>Start Date</label>
+                        <input type="date" name="start_date" value="<?php echo htmlspecialchars($edit_campaign['start_date'] ?? ''); ?>">
+                    </div>
+                    <div>
+                        <label>End Date</label>
+                        <input type="date" name="end_date" value="<?php echo htmlspecialchars($edit_campaign['end_date'] ?? ''); ?>">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Display Image (Optional - JPG, PNG, WEBP, GIF, max 5MB)</label>
+                    <?php if (!empty($admin_edit_img)): ?>
+                        <div class="preview-img-box">
+                            <img src="<?php echo htmlspecialchars($admin_edit_img); ?>" alt="Current Campaign Image">
+                        </div>
+                    <?php endif; ?>
+                    <input type="file" name="campaign_image" accept="image/jpeg,image/png,image/webp,image/gif">
+                </div>
+                <button type="submit">Update Campaign</button>
+                <a href="<?php echo htmlspecialchars(adminUrl(['action' => null, 'id' => null])); ?>" class="btn-secondary ml-10">Cancel</a>
+            </form>
+        </div>
+    <?php endif; ?>
+
+    <!-- 1. PENDING HELP REQUESTS -->
+    <h3>Pending Help Requests</h3>
     <?php if (count($pending_requests) > 0): ?>
         <table>
             <thead>
                 <tr>
                     <th>Requester / Org</th>
                     <th>Title & Description</th>
-                    <th>Target ($)</th>
+                    <th>Target (Rs.) & Dates</th>
                     <th>Verification Doc</th>
                     <th>Actions</th>
                 </tr>
@@ -123,28 +552,395 @@ $pending_requests = $pending_stmt->fetchAll();
                     <tr>
                         <td>
                             <strong><?php echo htmlspecialchars($req['requester_name']); ?></strong><br>
-                            <small style="color: #666; text-transform: uppercase;">[<?php echo htmlspecialchars($req['requester_role']); ?>]</small>
+                            <small class="badge-pending"><?php echo htmlspecialchars($req['requester_role']); ?></small>
                         </td>
                         <td>
                             <strong><?php echo htmlspecialchars($req['title']); ?></strong><br>
-                            <p style="font-size: 13px; color: #555; margin: 5px 0 0 0;"><?php echo nl2br(htmlspecialchars($req['description'])); ?></p>
-                        </td>
-                        <td>$<?php echo number_format($req['target_amount'], 2); ?></td>
-                        <td>
-                            <a href="<?php echo htmlspecialchars($req['document_path']); ?>" target="_blank" class="btn-doc">View File</a>
+                            <p class="text-small"><?php echo nl2br(htmlspecialchars($req['description'])); ?></p>
                         </td>
                         <td>
-                            <a href="admin_dashboard.php?action=approve&id=<?php echo $req['id']; ?>" class="btn-approve" onclick="return confirm('Are you sure you want to approve this request and launch it as a campaign?');">Approve</a>
-                            <a href="admin_dashboard.php?action=reject&id=<?php echo $req['id']; ?>" class="btn-reject" onclick="return confirm('Are you sure you want to reject this request?');">Reject</a>
+                            Rs. <?php echo number_format($req['target_amount'], 2); ?>
+                            <?php if (!empty($req['start_date']) || !empty($req['end_date'])): ?>
+                                <br><small class="text-muted"><?php echo htmlspecialchars($req['start_date'] ?? ''); ?> to <?php echo htmlspecialchars($req['end_date'] ?? ''); ?></small>
+                            <?php endif; ?>
+                        </td>
+                        <td><a href="<?php echo htmlspecialchars($req['document_path']); ?>" target="_blank" class="btn-doc">View File</a></td>
+                        <td>
+                            <a href="<?php echo htmlspecialchars(adminUrl(['action' => 'approve', 'id' => $req['id']])); ?>" class="btn-approve" onclick="return confirm('Approve this request?');">Approve</a>
+                            <a href="<?php echo htmlspecialchars(adminUrl(['action' => 'reject', 'id' => $req['id']])); ?>" class="btn-reject" onclick="return confirm('Reject this request?');">Reject</a>
                         </td>
                     </tr>
                 <?php endforeach; ?>
             </tbody>
         </table>
     <?php else: ?>
-        <p class="no-data">No pending help requests at the moment.</p>
+        <p class="no-data mb-30">No pending help requests at the moment.</p>
     <?php endif; ?>
-</div>
 
+    <div class="section-divider-lg"></div>
+
+    <!-- 2. PENDING USER REGISTRATIONS -->
+    <h3>Pending User Registrations</h3>
+    <?php if (count($pending_users) > 0): ?>
+        <table>
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Email</th>
+                    <th>Role</th>
+                    <th>NIC / Reg No</th>
+                    <th>Verification Doc</th>
+                    <th>Registered Date</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($pending_users as $p_user): ?>
+                    <tr>
+                        <td><strong><?php echo htmlspecialchars($p_user['name']); ?></strong></td>
+                        <td><?php echo htmlspecialchars($p_user['email']); ?></td>
+                        <td><span class="badge-pending"><?php echo htmlspecialchars($p_user['role']); ?></span></td>
+                        <td><?php echo htmlspecialchars($p_user['nic_or_reg_no'] ?? '-'); ?></td>
+                        <td>
+                            <?php if (!empty($p_user['verification_document'])): ?>
+                                <a href="<?php echo htmlspecialchars($p_user['verification_document']); ?>" target="_blank" class="btn-doc btn-xs">View Doc</a>
+                            <?php else: ?>
+                                <span class="text-muted">-</span>
+                            <?php endif; ?>
+                        </td>
+                        <td><?php echo htmlspecialchars($p_user['created_at']); ?></td>
+                        <td>
+                            <a href="<?php echo htmlspecialchars(adminUrl(['action' => 'approve_user', 'id' => $p_user['id']])); ?>" class="btn-approve" onclick="return confirm('Approve this user account?');">Approve</a>
+                            <a href="<?php echo htmlspecialchars(adminUrl(['action' => 'reject_user', 'id' => $p_user['id']])); ?>" class="btn-reject" onclick="return confirm('Reject this user registration?');">Reject</a>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+    <?php else: ?>
+        <p class="no-data mb-30">No pending user registrations at the moment.</p>
+    <?php endif; ?>
+
+    <div class="section-divider-lg"></div>
+
+    <!-- 3. PENDING USER PROFILE EDITS -->
+    <h3>Pending User Profile Edits</h3>
+    <?php if (count($pending_profile_edits) > 0): ?>
+        <table>
+            <thead>
+                <tr>
+                    <th>Current User</th>
+                    <th>Highlighted Changes</th>
+                    <th>Submitted</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($pending_profile_edits as $ppe): ?>
+                    <tr>
+                        <td>
+                            <strong><?php echo htmlspecialchars($ppe['current_name']); ?></strong><br>
+                            <small class="text-muted"><?php echo htmlspecialchars($ppe['current_email']); ?> [<?php echo htmlspecialchars($ppe['role']); ?>]</small>
+                        </td>
+                        <td>
+                            <?php
+                                echo renderDiffLine('Name', (string)$ppe['current_name'], (string)$ppe['name']);
+                                echo renderDiffLine('Email', (string)$ppe['current_email'], (string)$ppe['email']);
+                                echo renderDiffLine('NIC / Reg No', (string)($ppe['current_nic_or_reg_no'] ?? ''), (string)$ppe['nic_or_reg_no']);
+                                echo renderDiffLine('Mobile', (string)($ppe['current_mobile_number'] ?? ''), (string)$ppe['mobile_number']);
+                                echo renderDiffLine('Address', (string)($ppe['current_address'] ?? ''), (string)$ppe['address'], true);
+                            ?>
+                            <?php if (!empty($ppe['password_hash'])): ?>
+                                <div class="diff-row-changed">
+                                    <strong>Password:</strong>
+                                    <span class="diff-badge-changed">Changed</span><br>
+                                    <strong class="diff-new-val">New password requested</strong>
+                                </div>
+                            <?php endif; ?>
+                        </td>
+                        <td><?php echo htmlspecialchars($ppe['created_at']); ?></td>
+                        <td>
+                            <a href="<?php echo htmlspecialchars(adminUrl(['action' => 'approve_profile_edit', 'id' => (int)$ppe['id']])); ?>" class="btn-approve" onclick="return confirm('Approve this profile edit?');">Approve</a>
+                            <a href="<?php echo htmlspecialchars(adminUrl(['action' => 'reject_profile_edit', 'id' => (int)$ppe['id']])); ?>" class="btn-reject" onclick="return confirm('Reject this profile edit?');">Reject</a>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+    <?php else: ?>
+        <p class="no-data mb-30">No pending user profile edits at the moment.</p>
+    <?php endif; ?>
+
+    <div class="section-divider-lg"></div>
+
+    <!-- 4. PENDING CAMPAIGN EDITS -->
+    <h3>Pending Campaign Edits</h3>
+    <?php if (count($pending_campaign_edits) > 0): ?>
+        <table>
+            <thead>
+                <tr>
+                    <th>Campaign & Editor</th>
+                    <th>Highlighted Changes</th>
+                    <th>Submitted</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($pending_campaign_edits as $pce): ?>
+                    <?php
+                        $oldTarget = number_format((float)$pce['current_target_amount'], 2, '.', '');
+                        $newTarget = number_format((float)$pce['target_amount'], 2, '.', '');
+                        $oldPeriod = ((string)($pce['current_start_date'] ?? '-')) . ' to ' . ((string)($pce['current_end_date'] ?? '-'));
+                        $newPeriod = ((string)($pce['start_date'] ?? '-')) . ' to ' . ((string)($pce['end_date'] ?? '-'));
+                        $oldImg = $pce['current_campaign_image'] ?? ($pce['req_campaign_image'] ?? '');
+                        $newImg = $pce['campaign_image'] ?? $oldImg;
+                    ?>
+                    <tr>
+                        <td>
+                            <strong><?php echo htmlspecialchars($pce['current_title']); ?></strong><br>
+                            <small class="text-muted">By: <?php echo htmlspecialchars($pce['editor_name']); ?></small>
+                        </td>
+                        <td>
+                            <?php
+                                echo renderDiffLine('Title', (string)$pce['current_title'], (string)$pce['title']);
+                                echo renderDiffLine('Target (Rs.)', $oldTarget, $newTarget);
+                                echo renderDiffLine('Campaign Period', $oldPeriod, $newPeriod);
+                                echo renderDiffLine('Description', (string)$pce['current_description'], (string)$pce['description'], true);
+                                echo renderImageDiffLine('Display Image', $oldImg, $newImg);
+                            ?>
+                        </td>
+                        <td><?php echo htmlspecialchars($pce['created_at']); ?></td>
+                        <td>
+                            <a href="<?php echo htmlspecialchars(adminUrl(['action' => 'approve_campaign_edit', 'id' => (int)$pce['id']])); ?>" class="btn-approve" onclick="return confirm('Approve this campaign edit?');">Approve</a>
+                            <a href="<?php echo htmlspecialchars(adminUrl(['action' => 'reject_campaign_edit', 'id' => (int)$pce['id']])); ?>" class="btn-reject" onclick="return confirm('Reject this campaign edit?');">Reject</a>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+    <?php else: ?>
+        <p class="no-data mb-30">No pending campaign edits at the moment.</p>
+    <?php endif; ?>
+
+    <div class="section-divider-lg"></div>
+
+    <!-- 5. MANAGE ALL CAMPAIGNS -->
+    <div class="sub-header-bar mb-15">
+        <h3>Manage All Campaigns</h3>
+        <form action="admin_dashboard.php" method="GET" class="inline-search-form">
+            <?php if ($search_user !== ''): ?>
+                <input type="hidden" name="search_user" value="<?php echo htmlspecialchars($search_user); ?>">
+            <?php endif; ?>
+            <input
+                type="text"
+                name="search_camp"
+                value="<?php echo htmlspecialchars($search_camp); ?>"
+                placeholder="Search campaigns..."
+            >
+            <button type="submit" class="btn btn-sm">Search</button>
+            <?php if ($search_camp !== ''): ?>
+                <a href="<?php echo htmlspecialchars(adminUrl(['search_camp' => null])); ?>" class="btn-secondary btn-sm">Clear</a>
+            <?php endif; ?>
+        </form>
+    </div>
+
+    <?php if (count($all_campaigns) > 0): ?>
+        <table>
+            <thead>
+                <tr>
+                    <th>Campaign Title</th>
+                    <th>Creator</th>
+                    <th>Status</th>
+                    <th>Target (Rs.)</th>
+                    <th>Collected (Rs.)</th>
+                    <th>Period</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($all_campaigns as $camp): ?>
+                    <tr>
+                        <td><strong><?php echo htmlspecialchars($camp['title']); ?></strong></td>
+                        <td><?php echo htmlspecialchars($camp['creator_name']); ?></td>
+                        <td><span class="badge-<?php echo $camp['status'] === 'active' ? 'approved' : 'pending'; ?>"><?php echo htmlspecialchars(ucfirst($camp['status'])); ?></span></td>
+                        <td>Rs. <?php echo number_format($camp['target_amount'], 2); ?></td>
+                        <td><strong class="text-success">Rs. <?php echo number_format($camp['collected_amount'], 2); ?></strong></td>
+                        <td>
+                            <?php if (!empty($camp['start_date']) || !empty($camp['end_date'])): ?>
+                                <small class="text-muted"><?php echo htmlspecialchars($camp['start_date'] ?? ''); ?> &rarr; <?php echo htmlspecialchars($camp['end_date'] ?? ''); ?></small>
+                            <?php else: ?>
+                                <span class="text-muted">-</span>
+                            <?php endif; ?>
+                        </td>
+                        <td>
+                            <a href="<?php echo htmlspecialchars(adminUrl(['action' => 'edit_campaign_form', 'id' => $camp['id']])); ?>" class="btn-secondary btn-xs">Edit</a>
+                            <a href="<?php echo htmlspecialchars(adminUrl(['action' => 'delete_campaign', 'id' => $camp['id']])); ?>" class="btn-reject btn-xs" onclick="return confirm('Delete this campaign?');">Delete</a>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+    <?php else: ?>
+        <p class="no-data mb-30">
+            <?php echo $search_camp !== '' ? 'No campaigns matched "' . htmlspecialchars($search_camp) . '".' : 'No campaigns found.'; ?>
+        </p>
+    <?php endif; ?>
+
+    <div class="section-divider-lg"></div>
+
+    <!-- 6. MANAGE ALL USERS -->
+    <div class="sub-header-bar mb-15">
+        <h3>Manage All Users</h3>
+        <form action="admin_dashboard.php" method="GET" class="inline-search-form">
+            <?php if ($search_camp !== ''): ?>
+                <input type="hidden" name="search_camp" value="<?php echo htmlspecialchars($search_camp); ?>">
+            <?php endif; ?>
+            <input
+                type="text"
+                name="search_user"
+                value="<?php echo htmlspecialchars($search_user); ?>"
+                placeholder="Search users..."
+            >
+            <button type="submit" class="btn btn-sm">Search</button>
+            <?php if ($search_user !== ''): ?>
+                <a href="<?php echo htmlspecialchars(adminUrl(['search_user' => null])); ?>" class="btn-secondary btn-sm">Clear</a>
+            <?php endif; ?>
+        </form>
+    </div>
+
+    <!-- Add User Form Box -->
+    <div class="card card-subtle mb-25">
+        <h4 class="mb-15">+ Add New User</h4>
+        <form action="<?php echo htmlspecialchars(adminUrl()); ?>" method="POST" class="add-user-grid">
+            <input type="hidden" name="action" value="add_user">
+            <div class="form-group">
+                <label>Name</label>
+                <input type="text" name="name" required placeholder="Full Name">
+            </div>
+            <div class="form-group">
+                <label>Email</label>
+                <input type="email" name="email" required placeholder="Email Address">
+            </div>
+            <div class="form-group">
+                <label>Password</label>
+                <input type="password" name="password" required placeholder="Password">
+            </div>
+            <div class="form-group">
+                <label>Role</label>
+                <select name="role" required>
+                    <option value="donor">Donor</option>
+                    <option value="requester">Requester</option>
+                    <option value="organization">Organization</option>
+                    <option value="admin">Admin</option>
+                </select>
+            </div>
+            <button type="submit">Add User</button>
+        </form>
+    </div>
+
+    <?php if (count($all_users) > 0): ?>
+        <table>
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Email</th>
+                    <th>Role</th>
+                    <th>Verification Doc</th>
+                    <th>Status</th>
+                    <th>Joined Date</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($all_users as $usr): ?>
+                    <tr>
+                        <td><strong><?php echo htmlspecialchars($usr['name']); ?></strong></td>
+                        <td><?php echo htmlspecialchars($usr['email']); ?></td>
+                        <td><span class="badge-approved"><?php echo htmlspecialchars($usr['role']); ?></span></td>
+                        <td>
+                            <?php if (!empty($usr['verification_document'])): ?>
+                                <a href="<?php echo htmlspecialchars($usr['verification_document']); ?>" target="_blank" class="btn-doc btn-xs">View Doc</a>
+                            <?php else: ?>
+                                <span class="text-muted">-</span>
+                            <?php endif; ?>
+                        </td>
+                        <td>
+                            <span class="badge-<?php echo htmlspecialchars($usr['status']); ?>">
+                                <?php echo ucfirst(htmlspecialchars($usr['status'])); ?>
+                            </span>
+                        </td>
+                        <td><?php echo htmlspecialchars($usr['created_at']); ?></td>
+                        <td>
+                            <?php if ($usr['id'] !== $_SESSION['user_id']): ?>
+                                <a href="profile.php?user_id=<?php echo (int)$usr['id']; ?>" class="btn-secondary btn-xs">Edit Profile</a>
+                                <a href="<?php echo htmlspecialchars(adminUrl(['action' => 'delete_user', 'id' => $usr['id']])); ?>" class="btn-reject btn-xs" onclick="return confirm('Delete user <?php echo htmlspecialchars($usr['name']); ?>?');">Delete</a>
+                            <?php else: ?>
+                                <span class="text-muted">Current Admin</span>
+                            <?php endif; ?>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+    <?php else: ?>
+        <p class="no-data">
+            <?php echo $search_user !== '' ? 'No users matched "' . htmlspecialchars($search_user) . '".' : 'No registered users found.'; ?>
+        </p>
+    <?php endif; ?>
+
+    <div class="section-divider-lg"></div>
+
+    <!-- 7. DONATION HISTORY (ALL USERS) -->
+    <h3>Donation History (All Users)</h3>
+    <div class="stats-grid stats-grid-2">
+        <div class="stat-box">
+            <h4>Total Donations</h4>
+            <p><?php echo count($all_donations); ?></p>
+        </div>
+        <div class="stat-box">
+            <h4>Total Donated Amount</h4>
+            <p class="text-success">Rs. <?php echo number_format($total_donations_amount, 2); ?></p>
+        </div>
+    </div>
+
+    <?php if (count($all_donations) > 0): ?>
+        <table>
+            <thead>
+                <tr>
+                    <th>#</th>
+                    <th>Donor</th>
+                    <th>Campaign</th>
+                    <th>Amount (Rs.)</th>
+                    <th>Payment Method</th>
+                    <th>Date</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php $d_idx = 1; ?>
+                <?php foreach ($all_donations as $don): ?>
+                    <tr>
+                        <td><?php echo $d_idx++; ?></td>
+                        <td>
+                            <strong><?php echo htmlspecialchars($don['donor_name']); ?></strong><br>
+                            <small class="text-muted"><?php echo htmlspecialchars($don['donor_email']); ?></small>
+                        </td>
+                        <td>
+                            <a href="campaign_details.php?id=<?php echo (int)$don['campaign_id']; ?>" class="table-link">
+                                <?php echo htmlspecialchars($don['campaign_title']); ?>
+                            </a>
+                        </td>
+                        <td><strong class="text-success">Rs. <?php echo number_format($don['amount'], 2); ?></strong></td>
+                        <td><?php echo htmlspecialchars($don['payment_method'] ?? 'Simulated Direct Pay'); ?></td>
+                        <td><?php echo htmlspecialchars($don['created_at']); ?></td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+    <?php else: ?>
+        <p class="no-data">No donations have been recorded yet.</p>
+    <?php endif; ?>
+
+</div>
+<?php renderFloatingHelpButton($admin_contact_email); ?>
 </body>
 </html>

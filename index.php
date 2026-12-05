@@ -1,8 +1,10 @@
 <?php
 session_start();
 require_once 'db.php';
+require_once 'ui_widgets.php';
 
 $message = "";
+$search_campaign = trim($_GET['search_campaign'] ?? '');
 
 // Handle Donation Form Submission
 if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['donate_campaign_id'])) {
@@ -10,25 +12,20 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['donate_campaign_id']))
         header("Location: login.php");
         exit();
     }
-
     $campaign_id = $_POST['donate_campaign_id'];
     $donor_id = $_SESSION['user_id'];
     $amount = trim($_POST['donation_amount']);
-
     if ($amount > 0) {
         try {
             $pdo->beginTransaction();
-
             // 1. Insert into donations table
             $don_stmt = $pdo->prepare("INSERT INTO donations (campaign_id, donor_id, amount, payment_method) VALUES (?, ?, ?, 'Simulated Direct Pay')");
             $don_stmt->execute([$campaign_id, $donor_id, $amount]);
-
             // 2. Update campaign collected_amount
             $up_stmt = $pdo->prepare("UPDATE campaigns SET collected_amount = collected_amount + ? WHERE id = ?");
             $up_stmt->execute([$amount, $campaign_id]);
-
             $pdo->commit();
-            $message = "Thank you! Your donation of $" . number_format($amount, 2) . " was successfully recorded.";
+            $message = "Thank you! Your donation of Rs. " . number_format($amount, 2) . " was successfully recorded.";
         } catch (Exception $e) {
             $pdo->rollBack();
             $message = "Error processing donation: " . $e->getMessage();
@@ -38,56 +35,221 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['donate_campaign_id']))
     }
 }
 
-// Fetch all active campaigns with their creator/organization info
-$campaigns_stmt = $pdo->query("
-    SELECT c.*, u.name as creator_name, u.role as creator_role, hr.id as help_request_id
+// Fetch active campaigns (filtered if search_campaign is provided)
+$sql = "
+    SELECT c.*, u.name as creator_name, u.role as creator_role, hr.id as help_request_id, COALESCE(c.campaign_image, hr.campaign_image) as campaign_image
     FROM campaigns c
     JOIN users u ON c.creator_id = u.id
     LEFT JOIN help_requests hr ON c.help_request_id = hr.id
     WHERE c.status = 'active'
-    ORDER BY c.created_at DESC
-");
-$campaigns = $campaigns_stmt->fetchAll();
-?>
+";
+$params = [];
 
+if ($search_campaign !== '') {
+    $sql .= " AND (c.title LIKE ? OR c.description LIKE ? OR u.name LIKE ?)";
+    $like = '%' . $search_campaign . '%';
+    $params[] = $like;
+    $params[] = $like;
+    $params[] = $like;
+}
+
+$sql .= " ORDER BY c.created_at DESC";
+$campaigns_stmt = $pdo->prepare($sql);
+$campaigns_stmt->execute($params);
+$campaigns = $campaigns_stmt->fetchAll();
+
+// Preload allocations for all fetched campaigns
+$allocations_by_req = [];
+$req_ids = array_values(array_filter(array_unique(array_column($campaigns, 'help_request_id'))));
+if (count($req_ids) > 0) {
+    $placeholders = implode(',', array_fill(0, count($req_ids), '?'));
+    $alloc_stmt = $pdo->prepare("SELECT * FROM proposed_allocations WHERE help_request_id IN ($placeholders)");
+    $alloc_stmt->execute($req_ids);
+    foreach ($alloc_stmt->fetchAll() as $alloc_row) {
+        $allocations_by_req[$alloc_row['help_request_id']][] = $alloc_row;
+    }
+}
+
+// Categorize into: Closing Soon (within 7 days), Recently Launched (within 7 days), and All Active Campaigns
+$today = new DateTimeImmutable('today');
+$closing_soon_days = 7;
+$recent_launch_days = 7;
+
+$closing_soon_campaigns = [];
+$recent_campaigns = [];
+
+foreach ($campaigns as &$camp) {
+    $days_left = null;
+    if (!empty($camp['end_date'])) {
+        $end_dt = DateTimeImmutable::createFromFormat('Y-m-d', substr((string)$camp['end_date'], 0, 10));
+        if ($end_dt !== false) {
+            $diff = $today->diff($end_dt);
+            $days_left = $diff->invert ? -$diff->days : $diff->days;
+        }
+    }
+
+    $days_since_launch = null;
+    if (!empty($camp['created_at'])) {
+        $created_dt = new DateTimeImmutable(substr((string)$camp['created_at'], 0, 10));
+        $diff_created = $created_dt->diff($today);
+        $days_since_launch = $diff_created->invert ? 0 : $diff_created->days;
+    }
+
+    $camp['_days_left'] = $days_left;
+    $camp['_days_since_launch'] = $days_since_launch;
+
+    if ($days_left !== null && $days_left <= $closing_soon_days) {
+        $closing_soon_campaigns[] = $camp;
+    }
+}
+unset($camp);
+
+// Sort closing soon by nearest deadline first
+usort($closing_soon_campaigns, function ($a, $b) {
+    return ($a['_days_left'] ?? 9999) <=> ($b['_days_left'] ?? 9999);
+});
+
+foreach ($campaigns as $camp) {
+    if ($camp['_days_since_launch'] !== null && $camp['_days_since_launch'] <= $recent_launch_days) {
+        $recent_campaigns[] = $camp;
+    }
+}
+
+// Helper to render a single campaign card
+function renderCampaignCard(array $camp, array $allocations_by_req, string $search_campaign, string $badge_type = ''): void
+{
+    $percent = ($camp['target_amount'] > 0) ? min(100, round(($camp['collected_amount'] / $camp['target_amount']) * 100)) : 0;
+    $allocations = $allocations_by_req[$camp['help_request_id']] ?? [];
+    $form_action = 'index.php' . ($search_campaign !== '' ? '?search_campaign=' . urlencode($search_campaign) : '');
+
+    $urgency_label = '';
+    $pill_class = 'pill-active';
+    if ($badge_type === 'closing' && $camp['_days_left'] !== null) {
+        $pill_class = 'pill-closing';
+        if ($camp['_days_left'] < 0) {
+            $urgency_label = 'Final Hours';
+        } elseif ($camp['_days_left'] === 0) {
+            $urgency_label = 'Ends Today';
+        } elseif ($camp['_days_left'] === 1) {
+            $urgency_label = '1 Day Left';
+        } else {
+            $urgency_label = $camp['_days_left'] . ' Days Left';
+        }
+    } elseif ($badge_type === 'recent') {
+        $pill_class = 'pill-recent';
+        $urgency_label = 'New Launch';
+    } elseif ($badge_type === 'active') {
+        $pill_class = 'pill-active';
+        $urgency_label = 'Active';
+    }
+    ?>
+    <div class="campaign-card">
+        <div class="campaign-card-body">
+            <?php if (!empty($camp['campaign_image'])): ?>
+                <div class="campaign-photo-box">
+                    <img src="<?php echo htmlspecialchars($camp['campaign_image']); ?>" alt="<?php echo htmlspecialchars($camp['title']); ?>">
+                    <?php if ($urgency_label !== ''): ?>
+                        <span class="campaign-status-pill <?php echo $pill_class; ?>">
+                            <?php echo htmlspecialchars($urgency_label); ?>
+                        </span>
+                    <?php endif; ?>
+                </div>
+            <?php elseif ($urgency_label !== ''): ?>
+                <div class="inline-pill-wrap">
+                    <span class="campaign-status-pill inline-pill <?php echo $pill_class; ?>">
+                        <?php echo htmlspecialchars($urgency_label); ?>
+                    </span>
+                </div>
+            <?php endif; ?>
+
+            <div class="campaign-title-highlight">
+                <span class="campaign-num"><?php echo (int)$camp['id']; ?></span>
+                <a href="campaign_details.php?id=<?php echo (int)$camp['id']; ?>">
+                    <?php echo htmlspecialchars($camp['title']); ?>
+                </a>
+            </div><br>
+
+            <small class="text-muted">Created by: <strong><?php echo htmlspecialchars($camp['creator_name']); ?></strong> [<?php echo htmlspecialchars($camp['creator_role']); ?>]</small>
+
+            <?php if (!empty($camp['start_date']) && !empty($camp['end_date'])): ?>
+                <p class="text-muted mt-6 text-sm">
+                    Campaign Period: <strong><?php echo htmlspecialchars($camp['start_date']); ?></strong> to <strong><?php echo htmlspecialchars($camp['end_date']); ?></strong>
+                </p>
+            <?php endif; ?>
+
+            <p class="text-small mt-10 text-md"><?php echo nl2br(htmlspecialchars($camp['description'])); ?></p>
+
+            <div class="details-grid">
+                <span>Target: <strong>Rs. <?php echo number_format($camp['target_amount'], 2); ?></strong></span>
+                <span>Collected: <strong class="text-success">Rs. <?php echo number_format($camp['collected_amount'], 2); ?></strong></span>
+                <span>Progress: <strong><?php echo $percent; ?>%</strong></span>
+            </div>
+            <div class="progress-bar-container">
+                <div class="progress-bar" style="width: <?php echo $percent; ?>%;"></div>
+            </div>
+
+            <?php if (count($allocations) > 0): ?>
+                <div class="allocations-box">
+                    <strong>Proposed Fund Allocations (The Plan):</strong>
+                    <ul class="styled-list mt-5">
+                        <?php foreach ($allocations as $alloc): ?>
+                            <li><?php echo htmlspecialchars($alloc['purpose']); ?>: <strong>Rs. <?php echo number_format($alloc['amount'], 2); ?></strong></li>
+                        <?php endforeach; ?>
+                    </ul>
+                </div>
+            <?php endif; ?>
+        </div>
+
+        <div class="campaign-card-footer">
+            <?php if (isset($_SESSION['user_id'])): ?>
+                <form action="<?php echo htmlspecialchars($form_action); ?>" method="POST" class="donate-form">
+                    <input type="hidden" name="donate_campaign_id" value="<?php echo $camp['id']; ?>">
+                    <input type="number" step="0.01" name="donation_amount" placeholder="Enter Amount (Rs.)" required min="1">
+                    <button type="submit" class="btn-donate">Donate Now</button>
+                </form>
+            <?php else: ?>
+                <p class="text-muted m-0"><a href="login.php">Login</a> to donate to this campaign.</p>
+            <?php endif; ?>
+        </div>
+    </div>
+    <?php
+}
+
+$is_admin = (($_SESSION['role'] ?? '') === 'admin');
+?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Active Campaigns - Donation & Fundraising System</title>
+    <title>OpenHands - Every Helping Hand Matters</title>
     <link rel="stylesheet" href="style.css">
-    <style>
-        body { font-family: Arial, sans-serif; background-color: #f4f7f6; margin: 0; padding: 20px; }
-        .container { max-width: 1000px; margin: auto; }
-        .header { display: flex; justify-content: space-between; align-items: center; background: white; padding: 20px; border-radius: 8px; box-shadow: 0px 4px 10px rgba(0,0,0,0.1); margin-bottom: 20px; }
-        h2, h3 { color: #333; margin: 0; }
-        .nav-links a { margin-left: 15px; text-decoration: none; color: #007bff; font-weight: bold; }
-        .nav-links a:hover { text-decoration: underline; }
-        .message { padding: 12px; margin-bottom: 20px; background: #e2f0d9; color: #385723; border: 1px solid #c8e1b7; border-radius: 4px; text-align: center; }
-        .campaign-card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0px 4px 10px rgba(0,0,0,0.1); margin-bottom: 20px; }
-        .progress-bar-container { background: #e9ecef; border-radius: 4px; height: 16px; width: 100%; margin: 10px 0; overflow: hidden; }
-        .progress-bar { background: #28a745; height: 100%; }
-        .details-grid { display: flex; justify-content: space-between; margin-top: 15px; font-size: 14px; color: #555; }
-        .allocations-box { background: #f8f9fa; padding: 10px 15px; border-radius: 4px; margin-top: 15px; font-size: 14px; }
-        .donate-form { margin-top: 15px; display: flex; gap: 10px; align-items: center; }
-        .donate-form input { padding: 8px; width: 150px; border: 1px solid #ccc; border-radius: 4px; }
-        .btn-donate { background: #28a745; color: white; border: none; padding: 8px 15px; border-radius: 4px; cursor: pointer; font-weight: bold; }
-        .btn-donate:hover { background: #218838; }
-        .no-data { text-align: center; color: #666; padding: 40px; background: white; border-radius: 8px; }
-    </style>
 </head>
 <body>
-
 <div class="container">
     <div class="header">
-        <h2>Donation & Fundraising Portal</h2>
+        <a href="index.php" class="brand-lockup">
+            <div class="brand-logo-wrap">
+                <img src="Images/Logo.jpg" alt="OpenHands Logo">
+            </div>
+            <div class="brand-text">
+                <h2>OpenHands</h2>
+                <span class="brand-tagline">Every Helping Hand Matters</span>
+            </div>
+        </a>
+
         <div class="nav-links">
             <?php if (isset($_SESSION['user_id'])): ?>
                 <span>Hello, <?php echo htmlspecialchars($_SESSION['name']); ?></span>
-                <?php if (in_array($_SESSION['role'], ['requester', 'organization'])): ?>
-                    <a href="request_help.php">Submit Request</a>
+                <?php renderNotificationBell($notif_unread_count, $notif_items, $is_admin); ?>
+                <?php if (!$is_admin): ?>
+                    <a href="dashboard.php">My Profile</a>
+                    <a href="donation_history.php">My Donations</a>
                 <?php endif; ?>
-                <a href="logout.php" style="color: #dc3545;">Logout</a>
+                <?php if ($is_admin): ?>
+                    <a href="admin_dashboard.php">Admin Panel</a>
+                    <a href="reports.php">Reports</a>
+                <?php endif; ?>
+                <a href="logout.php" class="logout-btn btn-sm">Logout</a>
             <?php else: ?>
                 <a href="login.php">Login</a>
                 <a href="register.php">Register</a>
@@ -96,68 +258,104 @@ $campaigns = $campaigns_stmt->fetchAll();
     </div>
 
     <?php if (!empty($message)): ?>
-        <div class="message"><?php echo $message; ?></div>
+        <div class="message"><?php echo htmlspecialchars($message); ?></div>
     <?php endif; ?>
 
-    <h3>Active Fundraising Campaigns</h3>
+    <div class="sub-header-bar">
+        <h3>Fundraising Campaigns</h3>
+        <form action="index.php" method="GET" class="inline-search-form">
+            <input
+                type="text"
+                name="search_campaign"
+                value="<?php echo htmlspecialchars($search_campaign); ?>"
+                placeholder="Search campaigns..."
+            >
+            <button type="submit" class="btn btn-sm">Search</button>
+            <?php if ($search_campaign !== ''): ?>
+                <a href="index.php" class="btn-secondary btn-sm">Clear</a>
+            <?php endif; ?>
+        </form>
+    </div>
 
     <?php if (count($campaigns) > 0): ?>
-        <?php foreach ($campaigns as $camp): ?>
-            <?php 
-                // Calculate progress percentage
-                $percent = ($camp['target_amount'] > 0) ? min(100, round(($camp['collected_amount'] / $camp['target_amount']) * 100)) : 0;
-                
-                // Fetch proposed allocations for this campaign
-                $alloc_stmt = $pdo->prepare("SELECT * FROM proposed_allocations WHERE help_request_id = ?");
-                $alloc_stmt->execute([$camp['help_request_id']]);
-                $allocations = $alloc_stmt->fetchAll();
-            ?>
-            <div class="campaign-card">
-                <h3><?php echo htmlspecialchars($camp['title']); ?></h3>
-                <small style="color: #666;">Created by: <strong><?php echo htmlspecialchars($camp['creator_name']); ?></strong> [<?php echo htmlspecialchars($camp['creator_role']); ?>]</small>
-                
-                <p style="margin-top: 10px; color: #444;"><?php echo nl2br(htmlspecialchars($camp['description'])); ?></p>
-                
-                <div class="details-grid">
-                    <span>Target: <strong>$<?php echo number_format($camp['target_amount'], 2); ?></strong></span>
-                    <span>Collected: <strong style="color: #28a745;">$<?php echo number_format($camp['collected_amount'], 2); ?></strong></span>
-                    <span>Progress: <strong><?php echo $percent; ?>%</strong></span>
+        <!-- 1. Campaigns Going to Finish Soon (Top) -->
+        <div class="section-band section-band-closing">
+            <div class="section-header-row">
+                <div class="section-heading-group">
+                    <h3 class="section-title-highlight">
+                        <span class="section-title-icon">&#9203;</span>
+                        <span>Campaigns Going to Finish Soon</span>
+                    </h3>
+                    <span class="section-count-pill"><?php echo count($closing_soon_campaigns); ?></span>
                 </div>
-
-                <div class="progress-bar-container">
-                    <div class="progress-bar" style="width: <?php echo $percent; ?>%;"></div>
-                </div>
-
-                <?php if (count($allocations) > 0): ?>
-                    <div class="allocations-box">
-                        <strong>Proposed Fund Allocations (The Plan):</strong>
-                        <ul style="margin: 5px 0 0 20px; padding: 0;">
-                            <?php foreach ($allocations as $alloc): ?>
-                                <li><?php echo htmlspecialchars($alloc['purpose']); ?>: <strong>$<?php echo number_format($alloc['amount'], 2); ?></strong></li>
-                            <?php endforeach; ?>
-                        </ul>
-                    </div>
-                <?php endif; ?>
-
-                <div style="margin-top: 15px; border-top: 1px solid #eee; padding-top: 15px;">
-                    <?php if (isset($_SESSION['user_id'])): ?>
-                        <form action="index.php" method="POST" class="donate-form">
-                            <input type="hidden" name="donate_campaign_id" value="<?php echo $camp['id']; ?>">
-                            <input type="number" step="0.01" name="donation_amount" placeholder="Enter Amount ($)" required min="1">
-                            <button type="submit" class="btn-donate">Donate Now</button>
-                        </form>
-                    <?php else: ?>
-                        <p style="font-size: 14px; margin: 0;"><a href="login.php">Login</a> to donate to this campaign.</p>
-                    <?php endif; ?>
-                </div>
+                <span class="text-muted text-xs">Ending within <?php echo $closing_soon_days; ?> days</span>
             </div>
-        <?php endforeach; ?>
+
+            <?php if (count($closing_soon_campaigns) > 0): ?>
+                <div class="campaigns-grid">
+                    <?php foreach ($closing_soon_campaigns as $camp): ?>
+                        <?php renderCampaignCard($camp, $allocations_by_req, $search_campaign, 'closing'); ?>
+                    <?php endforeach; ?>
+                </div>
+            <?php else: ?>
+                <div class="empty-band-note">No campaigns are closing within the next <?php echo $closing_soon_days; ?> days.</div>
+            <?php endif; ?>
+        </div>
+
+        <!-- 2. Recently Launched Campaigns (Below) -->
+        <div class="section-band section-band-recent">
+            <div class="section-header-row">
+                <div class="section-heading-group">
+                    <h3 class="section-title-highlight">
+                        <span class="section-title-icon">&#10024;</span>
+                        <span>Recently Launched Campaigns</span>
+                    </h3>
+                    <span class="section-count-pill"><?php echo count($recent_campaigns); ?></span>
+                </div>
+                <span class="text-muted text-xs">Launched in the last <?php echo $recent_launch_days; ?> days</span>
+            </div>
+
+            <?php if (count($recent_campaigns) > 0): ?>
+                <div class="campaigns-grid">
+                    <?php foreach ($recent_campaigns as $camp): ?>
+                        <?php renderCampaignCard($camp, $allocations_by_req, $search_campaign, 'recent'); ?>
+                    <?php endforeach; ?>
+                </div>
+            <?php else: ?>
+                <div class="empty-band-note">No newly launched campaigns in the last <?php echo $recent_launch_days; ?> days.</div>
+            <?php endif; ?>
+        </div>
+
+        <!-- 3. All Active Campaigns (Bottom) -->
+        <div class="section-band section-band-all">
+            <div class="section-header-row">
+                <div class="section-heading-group">
+                    <h3 class="section-title-highlight">
+                        <span class="section-title-icon">&#128150;</span>
+                        <span>All Active Campaigns</span>
+                    </h3>
+                    <span class="section-count-pill"><?php echo count($campaigns); ?></span>
+                </div>
+                <span class="text-muted text-xs">Complete active directory</span>
+            </div>
+
+            <div class="campaigns-grid">
+                <?php foreach ($campaigns as $camp): ?>
+                    <?php renderCampaignCard($camp, $allocations_by_req, $search_campaign, 'active'); ?>
+                <?php endforeach; ?>
+            </div>
+        </div>
     <?php else: ?>
         <div class="no-data">
-            <p>No active fundraising campaigns available at the moment.</p>
+            <?php if ($search_campaign !== ''): ?>
+                <p>No active fundraising campaigns matched "<strong><?php echo htmlspecialchars($search_campaign); ?></strong>".</p>
+                <p class="mt-10"><a href="index.php" class="btn-secondary btn-sm">Reset Search</a></p>
+            <?php else: ?>
+                <p>No active fundraising campaigns available at the moment.</p>
+            <?php endif; ?>
         </div>
     <?php endif; ?>
 </div>
-
+<?php renderFloatingHelpButton($admin_contact_email); ?>
 </body>
 </html>

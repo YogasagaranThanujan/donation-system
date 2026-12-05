@@ -1,95 +1,256 @@
 <?php
+session_start();
 require_once 'db.php';
 
 $message = "";
+$error = "";
 
-if ($_SERVER['REQUEST_METHOD'] == 'POST') {
-    $name = trim($_POST['name']);
-    $email = trim($_POST['email']);
-    $password = $_POST['password'];
-    $role = $_POST['role'];
+function handleVerificationDocumentUpload(string $fieldName, bool $isRequired, string &$errorMsg): ?string {
+    if (!isset($_FILES[$fieldName]) || $_FILES[$fieldName]['error'] === UPLOAD_ERR_NO_FILE) {
+        if ($isRequired) {
+            $errorMsg = "Please upload your NIC or organization registration document.";
+        }
+        return null;
+    }
 
-    // Basic validation
-    if (!empty($name) && !empty($email) && !empty($password) && !empty($role)) {
-        // Check if email already exists
-        $stmt = $pdo->prepare("SELECT id FROM users WHERE email = ?");
-        $stmt->execute([$email]);
-        
-        if ($stmt->rowCount() > 0) {
-            $message = "Error: Email is already registered!";
-        } else {
-            // Hash password securely
-            $hashed_password = password_hash($password, PASSWORD_DEFAULT);
+    if ($_FILES[$fieldName]['error'] !== UPLOAD_ERR_OK) {
+        $errorMsg = "Error uploading verification document. Please try again.";
+        return null;
+    }
 
-            // Insert user into database
-            $insert_stmt = $pdo->prepare("INSERT INTO users (name, email, password, role) VALUES (?, ?, ?, ?)");
-            if ($insert_stmt->execute([$name, $email, $hashed_password, $role])) {
-                $message = "Registration successful! You can now <a href='login.php'>Login here</a>.";
-            } else {
-                $message = "Error registering user. Please try again.";
+    $max_bytes = 5 * 1024 * 1024; // 5 MB
+    if ($_FILES[$fieldName]['size'] > $max_bytes) {
+        $errorMsg = "Verification document must be 5 MB or smaller.";
+        return null;
+    }
+
+    $allowed_mimes = [
+        'application/pdf' => 'pdf',
+        'image/jpeg'      => 'jpg',
+        'image/png'       => 'png',
+        'image/webp'      => 'webp'
+    ];
+
+    $finfo = new finfo(FILEINFO_MIME_TYPE);
+    $detected_mime = $finfo->file($_FILES[$fieldName]['tmp_name']);
+
+    $ext = strtolower(pathinfo($_FILES[$fieldName]['name'], PATHINFO_EXTENSION));
+    $allowed_exts = ['pdf', 'jpg', 'jpeg', 'png', 'webp'];
+
+    if (!isset($allowed_mimes[$detected_mime]) || !in_array($ext, $allowed_exts, true)) {
+        $errorMsg = "Invalid file type. Please upload a PDF, JPG, PNG, or WEBP file.";
+        return null;
+    }
+
+    $upload_dir = __DIR__ . '/uploads/verifications';
+    if (!is_dir($upload_dir) && !mkdir($upload_dir, 0775, true)) {
+        $errorMsg = "Failed to create verification upload folder.";
+        return null;
+    }
+
+    $safe_ext = ($ext === 'jpeg') ? 'jpg' : $allowed_mimes[$detected_mime];
+    $filename = 'verify_' . time() . '_' . bin2hex(random_bytes(6)) . '.' . $safe_ext;
+    $full_path = $upload_dir . '/' . $filename;
+
+    if (!move_uploaded_file($_FILES[$fieldName]['tmp_name'], $full_path)) {
+        $errorMsg = "Failed to save uploaded verification document.";
+        return null;
+    }
+
+    return 'uploads/verifications/' . $filename;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $name = trim($_POST['name'] ?? '');
+    $email = trim($_POST['email'] ?? '');
+    $password_raw = $_POST['password'] ?? '';
+    $role = trim($_POST['role'] ?? 'donor');
+    $nic_or_reg_no = trim($_POST['nic_or_reg_no'] ?? '');
+    $mobile_number = trim($_POST['mobile_number'] ?? '');
+    $address = trim($_POST['address'] ?? '');
+
+    $allowed_roles = ['donor', 'requester', 'organization'];
+    if (!in_array($role, $allowed_roles, true)) {
+        $role = 'donor';
+    }
+
+    $doc_required = in_array($role, ['requester', 'organization'], true);
+
+    if ($name === '' || $email === '' || $password_raw === '') {
+        $error = "Please fill in all required fields.";
+    } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        $error = "Please enter a valid email address.";
+    } elseif (strlen($password_raw) < 6) {
+        $error = "Password must be at least 6 characters long.";
+    } elseif ($doc_required && $nic_or_reg_no === '') {
+        $error = "Please enter your NIC or Registration Number.";
+    } else {
+        $doc_path = handleVerificationDocumentUpload('verification_document', $doc_required, $error);
+
+        if ($error === '') {
+            try {
+                $check_stmt = $pdo->prepare("SELECT id FROM users WHERE email = ? LIMIT 1");
+                $check_stmt->execute([$email]);
+
+                if ($check_stmt->fetch()) {
+                    if ($doc_path && file_exists(__DIR__ . '/' . $doc_path)) {
+                        unlink(__DIR__ . '/' . $doc_path);
+                    }
+                    $error = "An account with this email address already exists.";
+                } else {
+                    $password_hash = password_hash($password_raw, PASSWORD_DEFAULT);
+                    $status = 'pending';
+
+                    $stmt = $pdo->prepare("
+                        INSERT INTO users (name, email, password, role, status, nic_or_reg_no, mobile_number, address, verification_document)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ");
+                    $stmt->execute([
+                        $name,
+                        $email,
+                        $password_hash,
+                        $role,
+                        $status,
+                        $nic_or_reg_no !== '' ? $nic_or_reg_no : null,
+                        $mobile_number !== '' ? $mobile_number : null,
+                        $address !== '' ? $address : null,
+                        $doc_path
+                    ]);
+
+                    $message = "Welcome to the OpenHands family! Your registration is pending administrator verification.";
+                }
+            } catch (Exception $e) {
+                if ($doc_path && file_exists(__DIR__ . '/' . $doc_path)) {
+                    unlink(__DIR__ . '/' . $doc_path);
+                }
+                $error = "Registration failed: " . $e->getMessage();
             }
         }
-    } else {
-        $message = "Please fill in all fields.";
     }
 }
-?>
 
+$selected_role = $_POST['role'] ?? 'requester';
+$is_doc_required_ui = in_array($selected_role, ['requester', 'organization'], true);
+?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Register - Donation & Fundraising System</title>
+    <title>Join OpenHands — Every Helping Hand Matters</title>
     <link rel="stylesheet" href="style.css">
-    <style>
-        body { font-family: Arial, sans-serif; background-color: #f4f7f6; margin: 0; padding: 50px; }
-        .container { max-width: 400px; background: white; padding: 30px; border-radius: 8px; box-shadow: 0px 4px 10px rgba(0,0,0,0.1); margin: auto; }
-        h2 { text-align: center; color: #333; }
-        .form-group { margin-bottom: 15px; }
-        label { display: block; margin-bottom: 5px; color: #666; }
-        input, select { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
-        button { width: 100%; padding: 10px; background-color: #28a745; border: none; color: white; font-size: 16px; border-radius: 4px; cursor: pointer; }
-        button:hover { background-color: #218838; }
-        .message { text-align: center; margin-bottom: 15px; color: #d9534f; }
-        .link { text-align: center; margin-top: 15px; }
-    </style>
 </head>
-<body>
+<body class="login-page">
+<div class="auth-card">
+    <div class="auth-top-bar">
+        <a href="index.php" class="btn btn-xs">Back to Home</a>
+    </div>
 
-<div class="container">
-    <h2>User Registration</h2>
-    <?php if (!empty($message)) echo "<div class='message'>$message</div>"; ?>
-    
-    <form action="register.php" method="POST">
-        <div class="form-group">
-            <label>Full Name / Organization Name</label>
-            <input type="text" name="name" required>
+    <div class="auth-brand-header">
+        <div class="auth-logo-badge">
+            <img src="Images/Logo.jpg" alt="OpenHands Logo">
         </div>
+        <h1 class="auth-brand-title">Join OpenHands</h1>
+        <span class="auth-brand-tagline">Every Helping Hand Matters</span>
+        <p class="auth-subtext">Become part of our family as a donor, help requester, or charity.</p>
+    </div>
+
+    <?php if ($message !== ''): ?>
+        <div class="message"><?php echo htmlspecialchars($message); ?></div>
+    <?php endif; ?>
+
+    <?php if ($error !== ''): ?>
+        <div class="message error"><?php echo htmlspecialchars($error); ?></div>
+    <?php endif; ?>
+
+    <form action="register.php" method="POST" enctype="multipart/form-data">
         <div class="form-group">
-            <label>Email Address</label>
-            <input type="email" name="email" required>
+            <label for="name">Full Name / Organization Name</label>
+            <input type="text" id="name" name="name" value="<?php echo htmlspecialchars($_POST['name'] ?? ''); ?>" required>
         </div>
+
         <div class="form-group">
-            <label>Password</label>
-            <input type="password" name="password" required>
+            <label for="email">Email Address</label>
+            <input type="email" id="email" name="email" value="<?php echo htmlspecialchars($_POST['email'] ?? ''); ?>" required>
         </div>
+
         <div class="form-group">
-            <label>Select Role</label>
-            <select name="role" required>
-                <option value="">-- Choose Role --</option>
-                <option value="donor">Donor</option>
-                <option value="requester">Requester (Individual)</option>
-                <option value="organization">Organization / Charity</option>
-                <option value="admin">Administrator</option>
+            <label for="password">Password (min 6 characters)</label>
+            <input type="password" id="password" name="password" required>
+        </div>
+
+        <div class="form-group">
+            <label for="role">Register As</label>
+            <select id="role" name="role" required onchange="updateDocRequirement()">
+                <option value="requester" <?php echo $selected_role === 'requester' ? 'selected' : ''; ?>>Help Requester (Individual)</option>
+                <option value="organization" <?php echo $selected_role === 'organization' ? 'selected' : ''; ?>>Organization / Charity</option>
+                <option value="donor" <?php echo $selected_role === 'donor' ? 'selected' : ''; ?>>Donor</option>
             </select>
         </div>
-        <button type="submit">Register</button>
+
+        <div class="form-group">
+            <label for="nic_or_reg_no">NIC Number or Registration Number <span id="idReqStar"><?php echo $is_doc_required_ui ? '*' : ''; ?></span></label>
+            <input type="text" id="nic_or_reg_no" name="nic_or_reg_no" value="<?php echo htmlspecialchars($_POST['nic_or_reg_no'] ?? ''); ?>" placeholder="e.g., 199512345678 or NGO Reg No">
+        </div>
+
+        <div class="form-group">
+            <label for="mobile_number">Mobile Number</label>
+            <input type="text" id="mobile_number" name="mobile_number" value="<?php echo htmlspecialchars($_POST['mobile_number'] ?? ''); ?>" placeholder="e.g., 0771234567">
+        </div>
+
+        <div class="form-group">
+            <label for="address">Address</label>
+            <textarea id="address" name="address" class="textarea-sm"><?php echo htmlspecialchars($_POST['address'] ?? ''); ?></textarea>
+        </div>
+
+        <div class="form-group">
+            <label for="verification_document">
+                NIC or Registration Document <span id="docReqStar"><?php echo $is_doc_required_ui ? '*' : '(Optional)'; ?></span>
+            </label>
+            <input
+                type="file"
+                id="verification_document"
+                name="verification_document"
+                accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
+                <?php echo $is_doc_required_ui ? 'required' : ''; ?>
+            >
+            <small id="docHelpText" class="text-small form-help-text">
+                <?php echo $is_doc_required_ui
+                    ? 'Required for help requesters and organizations. Upload NIC copy or registration certificate (PDF, JPG, PNG, WEBP — max 5 MB).'
+                    : 'Optional for donors. Upload NIC or registration document if desired (PDF, JPG, PNG, WEBP — max 5 MB).'; ?>
+            </small>
+        </div>
+
+        <button type="submit" class="btn-block">Submit Registration</button>
     </form>
-    
-    <div class="link">
-        <p>Already have an account? <a href="login.php">Login here</a></p>
-    </div>
+
+    <p class="text-muted auth-footer-simple">
+        Already have an account? <a href="login.php" class="auth-link">Login here</a>
+    </p>
 </div>
 
+<script>
+function updateDocRequirement() {
+    const roleSelect = document.getElementById('role');
+    const fileInput = document.getElementById('verification_document');
+    const idInput = document.getElementById('nic_or_reg_no');
+    const docStar = document.getElementById('docReqStar');
+    const idStar = document.getElementById('idReqStar');
+    const helpText = document.getElementById('docHelpText');
+
+    const needsDoc = (roleSelect.value === 'requester' || roleSelect.value === 'organization');
+    fileInput.required = needsDoc;
+    idInput.required = needsDoc;
+
+    if (needsDoc) {
+        docStar.textContent = '*';
+        idStar.textContent = '*';
+        helpText.textContent = 'Required for help requesters and organizations. Upload NIC copy or registration certificate (PDF, JPG, PNG, WEBP — max 5 MB).';
+    } else {
+        docStar.textContent = '(Optional)';
+        idStar.textContent = '';
+        helpText.textContent = 'Optional for donors. Upload NIC or registration document if desired (PDF, JPG, PNG, WEBP — max 5 MB).';
+    }
+}
+</script>
 </body>
 </html>
