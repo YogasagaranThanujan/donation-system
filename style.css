@@ -798,6 +798,11 @@ body.login-page {
     font-size: 14px;
     background: #e2e8f0;
     color: #1e293b;
+    transition: background-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
+}
+
+.report-tab-btn:hover {
+    background: #cbd5e1;
 }
 
 .report-tab-btn.active {
@@ -860,6 +865,12 @@ body.login-page {
     border: 1px solid #cbd5e1;
     color: #334155;
     background: #ffffff;
+    transition: all 0.15s ease;
+}
+
+.key-pill:hover {
+    border-color: #94a3b8;
+    background: #f1f5f9;
 }
 
 .key-pill.active {
@@ -1063,39 +1074,103 @@ textarea.textarea-xs {
 }
 
 /* ==========================================
-   9. Buttons & Action Links
+   9. Buttons & Action Links (Unified & Polished)
    ========================================== */
-button, .btn, .btn-submit, .btn-donate, .btn-approve {
+button,
+.btn,
+.btn-submit,
+.btn-donate,
+.btn-approve,
+.btn-reject,
+.btn-danger,
+.btn-secondary,
+.btn-doc {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
-    padding: 11px 20px;
+    padding: 9px 16px;
     background: linear-gradient(135deg, var(--primary), var(--primary-hover));
-    border: 1px solid transparent;
+    border: 1px solid rgba(255, 255, 255, 0.14);
     color: #ffffff;
-    font-size: 14px;
+    font-family: inherit;
+    font-size: 13.5px;
     font-weight: 600;
+    letter-spacing: 0.01em;
     border-radius: var(--radius-sm);
     cursor: pointer;
     text-decoration: none;
     text-align: center;
     line-height: 1.25;
-    transition: background-color 0.2s ease, transform 0.12s ease, box-shadow 0.2s ease;
-    box-shadow: 0 3px 8px rgba(46, 42, 114, 0.20);
+    white-space: nowrap;
+    vertical-align: middle;
+    user-select: none;
+    transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.14s ease, box-shadow 0.18s ease;
+    box-shadow: 0 2px 6px rgba(46, 42, 114, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 
-button:hover, .btn:hover, .btn-submit:hover, .btn-donate:hover, .btn-approve:hover {
-    box-shadow: 0 6px 14px rgba(46, 42, 114, 0.28);
+button:hover,
+.btn:hover,
+.btn-submit:hover,
+.btn-donate:hover,
+.btn-approve:hover,
+.btn-reject:hover,
+.btn-danger:hover,
+.btn-secondary:hover,
+.btn-doc:hover {
+    text-decoration: none;
     transform: translateY(-1px);
+    box-shadow: 0 6px 14px rgba(46, 42, 114, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
-button:active, .btn:active, .btn-submit:active, .btn-donate:active, .btn-approve:active {
+button:active,
+.btn:active,
+.btn-submit:active,
+.btn-donate:active,
+.btn-approve:active,
+.btn-reject:active,
+.btn-danger:active,
+.btn-secondary:active,
+.btn-doc:active {
     transform: translateY(0);
+}
+
+button:focus-visible,
+.btn:focus-visible,
+.btn-submit:focus-visible,
+.btn-donate:focus-visible,
+.btn-approve:focus-visible,
+.btn-reject:focus-visible,
+.btn-danger:focus-visible,
+.btn-secondary:focus-visible,
+.btn-doc:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+/* Side-by-side button spacing inside table action cells */
+td .btn,
+td .btn-approve,
+td .btn-reject,
+td .btn-danger,
+td .btn-secondary,
+td .btn-doc {
+    margin: 2px 6px 2px 0;
+}
+
+td .btn:last-child,
+td .btn-approve:last-child,
+td .btn-reject:last-child,
+td .btn-danger:last-child,
+td .btn-secondary:last-child,
+td .btn-doc:last-child {
+    margin-right: 0;
 }
 
 .btn-block {
     width: 100%;
+    padding: 12px 20px;
+    font-size: 14.5px;
 }
 
 .btn-login-submit {
@@ -1106,49 +1181,91 @@ button:active, .btn:active, .btn-submit:active, .btn-donate:active, .btn-approve
 }
 
 .btn-sm {
-    padding: 8px 14px;
-    font-size: 13px;
+    padding: 7px 13px;
+    font-size: 12.5px;
+    border-radius: 8px;
 }
 
 .btn-xs {
-    padding: 6px 12px;
-    font-size: 12.5px;
+    padding: 5px 11px;
+    font-size: 12px;
+    border-radius: 8px;
 }
 
-.btn-success, .btn-donate, .btn-approve {
-    background: linear-gradient(135deg, var(--success), var(--success-hover));
-    box-shadow: 0 3px 8px rgba(22, 163, 74, 0.18);
-}
-
-.btn-success:hover, .btn-donate:hover, .btn-approve:hover {
-    box-shadow: 0 6px 14px rgba(22, 163, 74, 0.26);
-}
-
-.btn-danger, .btn-reject {
-    background: linear-gradient(135deg, var(--danger), var(--danger-hover));
-    box-shadow: 0 3px 8px rgba(220, 38, 38, 0.18);
-}
-
-.btn-danger:hover, .btn-reject:hover {
-    box-shadow: 0 6px 14px rgba(220, 38, 38, 0.26);
-}
-
-.btn-secondary, .btn-doc {
-    background: linear-gradient(135deg, var(--info), var(--info-hover));
+/* Positive / Approve / Donate */
+.btn-success,
+.btn-donate,
+.btn-approve {
+    background: linear-gradient(135deg, #16a34a, #15803d);
+    border-color: #15803d;
     color: #ffffff;
-    border: 1px solid transparent;
-    box-shadow: 0 3px 8px rgba(2, 132, 199, 0.18);
+    box-shadow: 0 2px 6px rgba(22, 163, 74, 0.20), inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 
-.btn-secondary:hover, .btn-doc:hover {
-    box-shadow: 0 6px 14px rgba(2, 132, 199, 0.26);
+.btn-success:hover,
+.btn-donate:hover,
+.btn-approve:hover {
+    background: linear-gradient(135deg, #15803d, #166534);
+    border-color: #166534;
+    box-shadow: 0 6px 14px rgba(22, 163, 74, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
+.btn-success:focus-visible,
+.btn-donate:focus-visible,
+.btn-approve:focus-visible {
+    box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.25);
+}
+
+/* Destructive / Reject / Delete (Crisp Tinted-Rose Surface -> Rich Crimson Hover) */
+.btn-danger,
+.btn-reject {
+    background: linear-gradient(180deg, #fff5f5 0%, #fee2e2 100%);
+    color: #b91c1c;
+    border: 1px solid #fca5a5;
+    box-shadow: 0 2px 5px rgba(220, 38, 38, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.btn-danger:hover,
+.btn-reject:hover {
+    background: linear-gradient(135deg, #dc2626, #b91c1c);
+    color: #ffffff;
+    border-color: #b91c1c;
+    box-shadow: 0 6px 14px rgba(220, 38, 38, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.btn-danger:focus-visible,
+.btn-reject:focus-visible {
+    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.24);
+}
+
+/* Secondary / View File / Edit */
+.btn-secondary,
+.btn-doc {
+    background: linear-gradient(180deg, #f0f9ff 0%, #e0f2fe 100%);
+    color: #0369a1;
+    border: 1px solid #bae6fd;
+    box-shadow: 0 2px 5px rgba(2, 132, 199, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.btn-secondary:hover,
+.btn-doc:hover {
+    background: linear-gradient(135deg, #0284c7, #0369a1);
+    color: #ffffff;
+    border-color: #0369a1;
+    box-shadow: 0 6px 14px rgba(2, 132, 199, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.btn-secondary:focus-visible,
+.btn-doc:focus-visible {
+    box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.22);
+}
+
+/* Logout Button */
 .logout-btn {
-    background: var(--surface) !important;
-    color: var(--danger) !important;
+    background: #fff5f5 !important;
+    color: #b91c1c !important;
     border: 1px solid #fecaca !important;
-    padding: 8px 14px;
+    padding: 7px 14px;
     font-size: 13px;
     font-weight: 600;
     border-radius: var(--radius-sm);
@@ -1156,14 +1273,16 @@ button:active, .btn:active, .btn-submit:active, .btn-donate:active, .btn-approve
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    box-shadow: var(--shadow-sm);
-    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    box-shadow: 0 2px 5px rgba(220, 38, 38, 0.08);
+    transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.14s ease, box-shadow 0.16s ease;
 }
 
 .logout-btn:hover {
-    background: #fef2f2 !important;
-    color: var(--danger-hover) !important;
-    border-color: #fca5a5 !important;
+    background: #dc2626 !important;
+    color: #ffffff !important;
+    border-color: #b91c1c !important;
+    transform: translateY(-1px);
+    box-shadow: 0 6px 14px rgba(220, 38, 38, 0.24);
 }
 
 /* ==========================================
