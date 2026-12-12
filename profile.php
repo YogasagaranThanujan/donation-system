@@ -11,6 +11,16 @@ if (!isset($_SESSION['user_id'])) {
 $logged_in_id = (int)$_SESSION['user_id'];
 $is_admin = (($_SESSION['role'] ?? '') === 'admin');
 
+function normalizeNicOrReg(?string $val): ?string {
+    $clean = strtoupper(trim((string)($val ?? '')));
+    return $clean !== '' ? $clean : null;
+}
+
+function normalizeMobile(?string $val): ?string {
+    $clean = preg_replace('/[\s\-]+/', '', trim((string)($val ?? '')));
+    return $clean !== '' ? $clean : null;
+}
+
 // Admins manage other users' profiles via ?user_id=...; regular users manage their own profile
 if ($is_admin) {
     $target_user_id = 0;
@@ -47,21 +57,39 @@ $pending_edit = $pending_stmt->fetch();
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $name = trim($_POST['name'] ?? '');
     $email = trim($_POST['email'] ?? '');
-    $nic_or_reg_no = trim($_POST['nic_or_reg_no'] ?? '');
-    $mobile_number = trim($_POST['mobile_number'] ?? '');
+    $nic_or_reg_no = normalizeNicOrReg($_POST['nic_or_reg_no'] ?? '');
+    $mobile_number = normalizeMobile($_POST['mobile_number'] ?? '');
     $address = trim($_POST['address'] ?? '');
     $password = $_POST['password'] ?? '';
 
-    if (empty($name) || empty($email) || empty($nic_or_reg_no) || empty($mobile_number) || empty($address)) {
+    if ($name === '' || $email === '' || $nic_or_reg_no === null || $mobile_number === null || $address === '') {
         $error = "Please fill in all required profile fields.";
     } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
         $error = "Please enter a valid email address.";
     } else {
-        $dup_stmt = $pdo->prepare("SELECT id FROM users WHERE email = ? AND id != ?");
-        $dup_stmt->execute([$email, $target_user_id]);
+        $dup_sql = "
+            SELECT email, nic_or_reg_no, mobile_number
+            FROM users
+            WHERE id != ?
+              AND (
+                    LOWER(TRIM(email)) = LOWER(?)
+                 OR UPPER(TRIM(nic_or_reg_no)) = ?
+                 OR REPLACE(REPLACE(TRIM(mobile_number), ' ', ''), '-', '') = ?
+              )
+            LIMIT 1
+        ";
+        $dup_stmt = $pdo->prepare($dup_sql);
+        $dup_stmt->execute([$target_user_id, $email, $nic_or_reg_no, $mobile_number]);
+        $dup_user = $dup_stmt->fetch(PDO::FETCH_ASSOC);
 
-        if ($dup_stmt->rowCount() > 0) {
-            $error = "That email address is already used by another account.";
+        if ($dup_user) {
+            if (strcasecmp((string)$dup_user['email'], $email) === 0) {
+                $error = "That email address is already used by another account.";
+            } elseif (strtoupper(trim((string)$dup_user['nic_or_reg_no'])) === $nic_or_reg_no) {
+                $error = "That NIC / Registration Number is already used by another account.";
+            } else {
+                $error = "That mobile number is already used by another account.";
+            }
         } else {
             try {
                 if ($is_admin) {

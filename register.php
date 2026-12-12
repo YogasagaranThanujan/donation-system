@@ -5,6 +5,16 @@ require_once 'db.php';
 $message = "";
 $error = "";
 
+function normalizeNicOrReg(?string $val): ?string {
+    $clean = strtoupper(trim((string)($val ?? '')));
+    return $clean !== '' ? $clean : null;
+}
+
+function normalizeMobile(?string $val): ?string {
+    $clean = preg_replace('/[\s\-]+/', '', trim((string)($val ?? '')));
+    return $clean !== '' ? $clean : null;
+}
+
 function handleVerificationDocumentUpload(string $fieldName, bool $isRequired, string &$errorMsg): ?string {
     if (!isset($_FILES[$fieldName]) || $_FILES[$fieldName]['error'] === UPLOAD_ERR_NO_FILE) {
         if ($isRequired) {
@@ -65,8 +75,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $email = trim($_POST['email'] ?? '');
     $password_raw = $_POST['password'] ?? '';
     $role = trim($_POST['role'] ?? 'donor');
-    $nic_or_reg_no = trim($_POST['nic_or_reg_no'] ?? '');
-    $mobile_number = trim($_POST['mobile_number'] ?? '');
+    $nic_or_reg_no = normalizeNicOrReg($_POST['nic_or_reg_no'] ?? '');
+    $mobile_number = normalizeMobile($_POST['mobile_number'] ?? '');
     $address = trim($_POST['address'] ?? '');
 
     $allowed_roles = ['donor', 'requester', 'organization'];
@@ -82,21 +92,45 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = "Please enter a valid email address.";
     } elseif (strlen($password_raw) < 6) {
         $error = "Password must be at least 6 characters long.";
-    } elseif ($doc_required && $nic_or_reg_no === '') {
+    } elseif ($doc_required && $nic_or_reg_no === null) {
         $error = "Please enter your NIC or Registration Number.";
     } else {
         $doc_path = handleVerificationDocumentUpload('verification_document', $doc_required, $error);
 
         if ($error === '') {
             try {
-                $check_stmt = $pdo->prepare("SELECT id FROM users WHERE email = ? LIMIT 1");
-                $check_stmt->execute([$email]);
+                $dup_sql = "
+                    SELECT email, nic_or_reg_no, mobile_number
+                    FROM users
+                    WHERE LOWER(TRIM(email)) = LOWER(?)
+                ";
+                $dup_params = [$email];
 
-                if ($check_stmt->fetch()) {
+                if ($nic_or_reg_no !== null) {
+                    $dup_sql .= " OR UPPER(TRIM(nic_or_reg_no)) = ?";
+                    $dup_params[] = $nic_or_reg_no;
+                }
+                if ($mobile_number !== null) {
+                    $dup_sql .= " OR REPLACE(REPLACE(TRIM(mobile_number), ' ', ''), '-', '') = ?";
+                    $dup_params[] = $mobile_number;
+                }
+                $dup_sql .= " LIMIT 1";
+
+                $check_stmt = $pdo->prepare($dup_sql);
+                $check_stmt->execute($dup_params);
+                $existing = $check_stmt->fetch(PDO::FETCH_ASSOC);
+
+                if ($existing) {
                     if ($doc_path && file_exists(__DIR__ . '/' . $doc_path)) {
                         unlink(__DIR__ . '/' . $doc_path);
                     }
-                    $error = "An account with this email address already exists.";
+                    if (strcasecmp((string)$existing['email'], $email) === 0) {
+                        $error = "An account with this email address already exists.";
+                    } elseif ($nic_or_reg_no !== null && strtoupper(trim((string)$existing['nic_or_reg_no'])) === $nic_or_reg_no) {
+                        $error = "An account with this NIC / Registration Number already exists.";
+                    } else {
+                        $error = "An account with this mobile number already exists.";
+                    }
                 } else {
                     $password_hash = password_hash($password_raw, PASSWORD_DEFAULT);
                     $status = 'pending';
@@ -111,8 +145,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $password_hash,
                         $role,
                         $status,
-                        $nic_or_reg_no !== '' ? $nic_or_reg_no : null,
-                        $mobile_number !== '' ? $mobile_number : null,
+                        $nic_or_reg_no,
+                        $mobile_number,
                         $address !== '' ? $address : null,
                         $doc_path
                     ]);

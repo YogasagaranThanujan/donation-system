@@ -12,6 +12,16 @@ $message = "";
 $search_camp = trim($_GET['search_camp'] ?? '');
 $search_user = trim($_GET['search_user'] ?? '');
 
+function normalizeNicOrReg(?string $val): ?string {
+    $clean = strtoupper(trim((string)($val ?? '')));
+    return $clean !== '' ? $clean : null;
+}
+
+function normalizeMobile(?string $val): ?string {
+    $clean = preg_replace('/[\s\-]+/', '', trim((string)($val ?? '')));
+    return $clean !== '' ? $clean : null;
+}
+
 // Helper to preserve active search parameters on redirect/links
 function adminUrl(array $extra = []): string {
     $params = [];
@@ -178,11 +188,17 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $role = $_POST['role'];
 
         try {
-            $stmt = $pdo->prepare("INSERT INTO users (name, email, password, role, status) VALUES (?, ?, ?, ?, 'approved')");
-            $stmt->execute([$name, $email, $password, $role]);
-            $message = "New user created and approved successfully!";
+            $u_check = $pdo->prepare("SELECT id FROM users WHERE LOWER(TRIM(email)) = LOWER(?) LIMIT 1");
+            $u_check->execute([$email]);
+            if ($u_check->fetch()) {
+                $message = "Error creating user: An account with this email address already exists.";
+            } else {
+                $stmt = $pdo->prepare("INSERT INTO users (name, email, password, role, status) VALUES (?, ?, ?, ?, 'approved')");
+                $stmt->execute([$name, $email, $password, $role]);
+                $message = "New user created and approved successfully!";
+            }
         } catch (Exception $e) {
-            $message = "Error creating user (Email might already exist): " . $e->getMessage();
+            $message = "Error creating user: " . $e->getMessage();
         }
     }
 }
@@ -200,6 +216,9 @@ if (isset($_GET['action']) && isset($_GET['id'])) {
             $pe = $pe_stmt->fetch();
 
             if ($pe) {
+                $clean_nic = normalizeNicOrReg($pe['nic_or_reg_no'] ?? null);
+                $clean_mobile = normalizeMobile($pe['mobile_number'] ?? null);
+
                 if (!empty($pe['password_hash'])) {
                     $u_upd = $pdo->prepare("
                         UPDATE users
@@ -207,7 +226,7 @@ if (isset($_GET['action']) && isset($_GET['id'])) {
                         WHERE id = ?
                     ");
                     $u_upd->execute([
-                        $pe['name'], $pe['email'], $pe['password_hash'], $pe['nic_or_reg_no'], $pe['mobile_number'], $pe['address'], $pe['user_id']
+                        $pe['name'], $pe['email'], $pe['password_hash'], $clean_nic, $clean_mobile, $pe['address'], $pe['user_id']
                     ]);
                 } else {
                     $u_upd = $pdo->prepare("
@@ -216,7 +235,7 @@ if (isset($_GET['action']) && isset($_GET['id'])) {
                         WHERE id = ?
                     ");
                     $u_upd->execute([
-                        $pe['name'], $pe['email'], $pe['nic_or_reg_no'], $pe['mobile_number'], $pe['address'], $pe['user_id']
+                        $pe['name'], $pe['email'], $clean_nic, $clean_mobile, $pe['address'], $pe['user_id']
                     ]);
                 }
 
