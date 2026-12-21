@@ -273,40 +273,65 @@ if (isset($_GET['action']) && isset($_GET['id'])) {
             $ce = $ce_stmt->fetch();
 
             if ($ce) {
-                $c_upd = $pdo->prepare("
-                    UPDATE campaigns
-                    SET title = ?, description = ?, target_amount = ?, start_date = ?, end_date = ?, campaign_image = ?
-                    WHERE id = ?
-                ");
-                $c_upd->execute([
-                    $ce['title'], $ce['description'], $ce['target_amount'], $ce['start_date'], $ce['end_date'], $ce['campaign_image'], $ce['campaign_id']
-                ]);
+                $req_type = $ce['request_type'] ?? 'edit';
 
-                $ce_done = $pdo->prepare("UPDATE pending_campaign_edits SET status = 'approved' WHERE id = ?");
-                $ce_done->execute([$id]);
+                if ($req_type === 'delete') {
+                    // Clean up child rows before deleting the campaign in case foreign keys do not cascade
+                    $pdo->prepare("DELETE FROM expenses WHERE campaign_id = ?")->execute([$ce['campaign_id']]);
+                    $pdo->prepare("DELETE FROM donations WHERE campaign_id = ?")->execute([$ce['campaign_id']]);
 
-                addNotification(
-                    $pdo,
-                    (int)$ce['user_id'],
-                    'Campaign Edit Approved',
-                    'Your edits to campaign "' . $ce['title'] . '" have been approved.',
-                    'campaign_details.php?id=' . (int)$ce['campaign_id']
-                );
+                    $ce_done = $pdo->prepare("UPDATE pending_campaign_edits SET status = 'approved' WHERE id = ?");
+                    $ce_done->execute([$id]);
 
-                $pdo->commit();
-                $message = "Pending campaign edit approved and applied!";
+                    $c_del = $pdo->prepare("DELETE FROM campaigns WHERE id = ?");
+                    $c_del->execute([$ce['campaign_id']]);
+
+                    addNotification(
+                        $pdo,
+                        (int)$ce['user_id'],
+                        'Campaign Deletion Approved',
+                        'Your request to delete campaign "' . $ce['title'] . '" has been approved and the campaign has been removed.',
+                        'dashboard.php'
+                    );
+
+                    $pdo->commit();
+                    $message = "Campaign deletion request approved and campaign deleted!";
+                } else {
+                    $c_upd = $pdo->prepare("
+                        UPDATE campaigns
+                        SET title = ?, description = ?, target_amount = ?, start_date = ?, end_date = ?, campaign_image = ?
+                        WHERE id = ?
+                    ");
+                    $c_upd->execute([
+                        $ce['title'], $ce['description'], $ce['target_amount'], $ce['start_date'], $ce['end_date'], $ce['campaign_image'], $ce['campaign_id']
+                    ]);
+
+                    $ce_done = $pdo->prepare("UPDATE pending_campaign_edits SET status = 'approved' WHERE id = ?");
+                    $ce_done->execute([$id]);
+
+                    addNotification(
+                        $pdo,
+                        (int)$ce['user_id'],
+                        'Campaign Edit Approved',
+                        'Your edits to campaign "' . $ce['title'] . '" have been approved.',
+                        'campaign_details.php?id=' . (int)$ce['campaign_id']
+                    );
+
+                    $pdo->commit();
+                    $message = "Pending campaign edit approved and applied!";
+                }
             } else {
                 $pdo->rollBack();
-                $message = "Campaign edit request not found or already processed.";
+                $message = "Campaign request not found or already processed.";
             }
         } catch (Exception $e) {
             $pdo->rollBack();
-            $message = "Error approving campaign edit: " . $e->getMessage();
+            $message = "Error processing campaign request: " . $e->getMessage();
         }
     } elseif ($action == 'reject_campaign_edit') {
         $stmt = $pdo->prepare("UPDATE pending_campaign_edits SET status = 'rejected' WHERE id = ? AND status = 'pending'");
         if ($stmt->execute([$id])) {
-            $message = "Pending campaign edit rejected.";
+            $message = "Pending campaign request rejected.";
         }
     } elseif ($action == 'approve_user') {
         $stmt = $pdo->prepare("UPDATE users SET status = 'approved' WHERE id = ? AND status = 'pending'");
@@ -367,9 +392,17 @@ if (isset($_GET['action']) && isset($_GET['id'])) {
             $message = "Help request has been rejected.";
         }
     } elseif ($action == 'delete_campaign') {
-        $stmt = $pdo->prepare("DELETE FROM campaigns WHERE id = ?");
-        if ($stmt->execute([$id])) {
+        try {
+            $pdo->beginTransaction();
+            $pdo->prepare("DELETE FROM expenses WHERE campaign_id = ?")->execute([$id]);
+            $pdo->prepare("DELETE FROM donations WHERE campaign_id = ?")->execute([$id]);
+            $stmt = $pdo->prepare("DELETE FROM campaigns WHERE id = ?");
+            $stmt->execute([$id]);
+            $pdo->commit();
             $message = "Campaign successfully deleted.";
+        } catch (Exception $e) {
+            $pdo->rollBack();
+            $message = "Error deleting campaign: " . $e->getMessage();
         }
     } elseif ($action == 'delete_user') {
         if ($id == $_SESSION['user_id']) {
@@ -692,14 +725,14 @@ if (isset($_GET['action']) && $_GET['action'] == 'edit_campaign_form' && isset($
 
     <div class="section-divider-lg"></div>
 
-    <!-- 4. PENDING CAMPAIGN EDITS -->
-    <h3>Pending Campaign Edits</h3>
+    <!-- 4. PENDING CAMPAIGN EDITS & DELETION REQUESTS -->
+    <h3>Pending Campaign Edits & Deletion Requests</h3>
     <?php if (count($pending_campaign_edits) > 0): ?>
         <table>
             <thead>
                 <tr>
-                    <th>Campaign & Editor</th>
-                    <th>Highlighted Changes</th>
+                    <th>Campaign & Requester</th>
+                    <th>Requested Action / Changes</th>
                     <th>Submitted</th>
                     <th>Actions</th>
                 </tr>
@@ -707,6 +740,7 @@ if (isset($_GET['action']) && $_GET['action'] == 'edit_campaign_form' && isset($
             <tbody>
                 <?php foreach ($pending_campaign_edits as $pce): ?>
                     <?php
+                        $isDeleteReq = (($pce['request_type'] ?? 'edit') === 'delete');
                         $oldTarget = number_format((float)$pce['current_target_amount'], 2, '.', '');
                         $newTarget = number_format((float)$pce['target_amount'], 2, '.', '');
                         $oldPeriod = ((string)($pce['current_start_date'] ?? '-')) . ' to ' . ((string)($pce['current_end_date'] ?? '-'));
@@ -717,28 +751,42 @@ if (isset($_GET['action']) && $_GET['action'] == 'edit_campaign_form' && isset($
                     <tr>
                         <td>
                             <strong><?php echo htmlspecialchars($pce['current_title']); ?></strong><br>
-                            <small class="text-muted">By: <?php echo htmlspecialchars($pce['editor_name']); ?></small>
+                            <small class="text-muted">By: <?php echo htmlspecialchars($pce['editor_name']); ?></small><br>
+                            <?php if ($isDeleteReq): ?>
+                                <span class="badge-rejected">Delete Request</span>
+                            <?php else: ?>
+                                <span class="badge-pending">Edit Request</span>
+                            <?php endif; ?>
                         </td>
                         <td>
-                            <?php
-                                echo renderDiffLine('Title', (string)$pce['current_title'], (string)$pce['title']);
-                                echo renderDiffLine('Target (Rs.)', $oldTarget, $newTarget);
-                                echo renderDiffLine('Campaign Period', $oldPeriod, $newPeriod);
-                                echo renderDiffLine('Description', (string)$pce['current_description'], (string)$pce['description'], true);
-                                echo renderImageDiffLine('Display Image', $oldImg, $newImg);
-                            ?>
+                            <?php if ($isDeleteReq): ?>
+                                <div class="diff-row-changed">
+                                    <strong>Action Requested:</strong> <span class="diff-badge-changed">Permanent Campaign Deletion</span><br>
+                                    <small class="text-muted">
+                                        Target: Rs. <?php echo $oldTarget; ?> | Period: <?php echo htmlspecialchars($oldPeriod); ?>
+                                    </small>
+                                </div>
+                            <?php else: ?>
+                                <?php
+                                    echo renderDiffLine('Title', (string)$pce['current_title'], (string)$pce['title']);
+                                    echo renderDiffLine('Target (Rs.)', $oldTarget, $newTarget);
+                                    echo renderDiffLine('Campaign Period', $oldPeriod, $newPeriod);
+                                    echo renderDiffLine('Description', (string)$pce['current_description'], (string)$pce['description'], true);
+                                    echo renderImageDiffLine('Display Image', $oldImg, $newImg);
+                                ?>
+                            <?php endif; ?>
                         </td>
                         <td><?php echo htmlspecialchars($pce['created_at']); ?></td>
                         <td>
-                            <a href="<?php echo htmlspecialchars(adminUrl(['action' => 'approve_campaign_edit', 'id' => (int)$pce['id']])); ?>" class="btn-approve" onclick="return confirm('Approve this campaign edit?');">Approve</a>
-                            <a href="<?php echo htmlspecialchars(adminUrl(['action' => 'reject_campaign_edit', 'id' => (int)$pce['id']])); ?>" class="btn-reject" onclick="return confirm('Reject this campaign edit?');">Reject</a>
+                            <a href="<?php echo htmlspecialchars(adminUrl(['action' => 'approve_campaign_edit', 'id' => (int)$pce['id']])); ?>" class="btn-approve" onclick="return confirm('<?php echo $isDeleteReq ? 'Approve permanent deletion of this campaign?' : 'Approve this campaign edit?'; ?>');">Approve</a>
+                            <a href="<?php echo htmlspecialchars(adminUrl(['action' => 'reject_campaign_edit', 'id' => (int)$pce['id']])); ?>" class="btn-reject" onclick="return confirm('Reject this campaign request?');">Reject</a>
                         </td>
                     </tr>
                 <?php endforeach; ?>
             </tbody>
         </table>
     <?php else: ?>
-        <p class="no-data mb-30">No pending campaign edits at the moment.</p>
+        <p class="no-data mb-30">No pending campaign edits or deletion requests at the moment.</p>
     <?php endif; ?>
 
     <div class="section-divider-lg"></div>

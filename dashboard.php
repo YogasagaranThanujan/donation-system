@@ -110,14 +110,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action']) && $_POST['a
                         if ($pending_row) {
                             $upd_req = $pdo->prepare("
                                 UPDATE pending_campaign_edits
-                                SET title = ?, description = ?, target_amount = ?, start_date = ?, end_date = ?, campaign_image = ?, created_at = CURRENT_TIMESTAMP
+                                SET request_type = 'edit', title = ?, description = ?, target_amount = ?, start_date = ?, end_date = ?, campaign_image = ?, created_at = CURRENT_TIMESTAMP
                                 WHERE id = ? AND user_id = ? AND status = 'pending'
                             ");
                             $upd_req->execute([$title, $description, $target_amount, $start_date, $end_date, $campaign_image, $pending_row['id'], $user_id]);
                         } else {
                             $ins_req = $pdo->prepare("
-                                INSERT INTO pending_campaign_edits (campaign_id, user_id, title, description, target_amount, start_date, end_date, campaign_image, status)
-                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+                                INSERT INTO pending_campaign_edits (campaign_id, request_type, user_id, title, description, target_amount, start_date, end_date, campaign_image, status)
+                                VALUES (?, 'edit', ?, ?, ?, ?, ?, ?, ?, 'pending')
                             ");
                             $ins_req->execute([$camp_id, $user_id, $title, $description, $target_amount, $start_date, $end_date, $campaign_image]);
                         }
@@ -130,6 +130,75 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action']) && $_POST['a
             } catch (Exception $e) {
                 $error = "Error submitting campaign edit: " . $e->getMessage();
             }
+        }
+    }
+}
+
+// Handle Delete Own Campaign Request -> Queue for Admin Approval
+if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action']) && $_POST['action'] == 'request_delete_campaign') {
+    if (!$is_creator_role) {
+        $error = "You do not have permission to delete campaigns.";
+    } else {
+        $camp_id = (int)($_POST['campaign_id'] ?? 0);
+
+        try {
+            $check_stmt = $pdo->prepare("SELECT * FROM campaigns WHERE id = ? AND creator_id = ?");
+            $check_stmt->execute([$camp_id, $user_id]);
+            $currentCamp = $check_stmt->fetch();
+
+            if (!$currentCamp) {
+                $error = "Campaign not found or you do not have permission to delete it.";
+            } else {
+                $existing_req_stmt = $pdo->prepare("SELECT * FROM pending_campaign_edits WHERE campaign_id = ? AND user_id = ? AND status = 'pending' LIMIT 1");
+                $existing_req_stmt->execute([$camp_id, $user_id]);
+                $pending_row = $existing_req_stmt->fetch();
+
+                if ($pending_row && ($pending_row['request_type'] ?? 'edit') === 'delete') {
+                    $error = "A deletion request for this campaign is already pending administrator approval.";
+                } elseif ($pending_row) {
+                    $upd_del = $pdo->prepare("
+                        UPDATE pending_campaign_edits
+                        SET request_type = 'delete',
+                            title = ?,
+                            description = ?,
+                            target_amount = ?,
+                            start_date = ?,
+                            end_date = ?,
+                            campaign_image = ?,
+                            created_at = CURRENT_TIMESTAMP
+                        WHERE id = ? AND user_id = ? AND status = 'pending'
+                    ");
+                    $upd_del->execute([
+                        $currentCamp['title'],
+                        $currentCamp['description'],
+                        $currentCamp['target_amount'],
+                        $currentCamp['start_date'],
+                        $currentCamp['end_date'],
+                        $currentCamp['campaign_image'],
+                        $pending_row['id'],
+                        $user_id
+                    ]);
+                    $message = "Campaign deletion request submitted for administrator approval!";
+                } else {
+                    $ins_del = $pdo->prepare("
+                        INSERT INTO pending_campaign_edits (campaign_id, request_type, user_id, title, description, target_amount, start_date, end_date, campaign_image, status)
+                        VALUES (?, 'delete', ?, ?, ?, ?, ?, ?, ?, 'pending')
+                    ");
+                    $ins_del->execute([
+                        $camp_id,
+                        $user_id,
+                        $currentCamp['title'],
+                        $currentCamp['description'],
+                        $currentCamp['target_amount'],
+                        $currentCamp['start_date'],
+                        $currentCamp['end_date'],
+                        $currentCamp['campaign_image']
+                    ]);
+                    $message = "Campaign deletion request submitted for administrator approval!";
+                }
+            }
+        } catch (Exception $e) {
+            $error = "Error submitting campaign deletion request: " . $e->getMessage();
         }
     }
 }
@@ -194,7 +263,7 @@ $campaigns_stmt = $pdo->prepare("
 $campaigns_stmt->execute([$user_id]);
 $my_campaigns = $campaigns_stmt->fetchAll();
 
-// Fetch user's pending campaign edits keyed by campaign_id
+// Fetch user's pending campaign edits/deletes keyed by campaign_id
 $pending_camp_stmt = $pdo->prepare("SELECT * FROM pending_campaign_edits WHERE user_id = ? AND status = 'pending'");
 $pending_camp_stmt->execute([$user_id]);
 $pending_camp_edits = [];
@@ -282,10 +351,18 @@ $don_summary = $don_summary_stmt->fetch();
         <?php
             $prefill = $pending_camp_edits[(int)$edit_campaign['id']] ?? $edit_campaign;
             $previewImg = $prefill['campaign_image'] ?? ($edit_campaign['campaign_image'] ?? '');
+            $isPendingDelete = (($prefill['request_type'] ?? 'edit') === 'delete');
         ?>
         <div class="card card-edit-panel">
             <h3>Edit Campaign #<?php echo (int)$edit_campaign['id']; ?></h3>
-            <p class="text-muted text-sm mb-15">Changes (including display image) will be sent to an administrator for approval before going live.</p>
+            <p class="text-muted text-sm mb-15">Changes or deletion requests will be sent to an administrator for approval before taking effect.</p>
+
+            <?php if ($isPendingDelete): ?>
+                <div class="message error mb-15">
+                    A deletion request for this campaign is currently pending administrator approval.
+                </div>
+            <?php endif; ?>
+
             <form action="dashboard.php" method="POST" enctype="multipart/form-data">
                 <input type="hidden" name="action" value="edit_my_campaign">
                 <input type="hidden" name="campaign_id" value="<?php echo (int)$edit_campaign['id']; ?>">
@@ -326,8 +403,30 @@ $don_summary = $don_summary_stmt->fetch();
                     <input type="file" name="campaign_image" accept="image/jpeg,image/png,image/webp,image/gif">
                 </div>
 
-                <button type="submit">Submit Edit for Admin Approval</button>
-                <a href="dashboard.php" class="btn-secondary ml-10">Cancel</a>
+                <div class="flex-between-center mt-15">
+                    <div>
+                        <button type="submit">Submit Edit for Admin Approval</button>
+                        <a href="dashboard.php" class="btn-secondary ml-10">Cancel</a>
+                    </div>
+                    <button
+                        type="submit"
+                        form="delete-campaign-form-<?php echo (int)$edit_campaign['id']; ?>"
+                        class="btn-reject"
+                        <?php echo $isPendingDelete ? 'disabled' : ''; ?>
+                    >
+                        Delete Campaign
+                    </button>
+                </div>
+            </form>
+
+            <form
+                id="delete-campaign-form-<?php echo (int)$edit_campaign['id']; ?>"
+                action="dashboard.php"
+                method="POST"
+                onsubmit="return confirm('Request permanent deletion of this campaign? It will be deleted once an administrator approves.');"
+            >
+                <input type="hidden" name="action" value="request_delete_campaign">
+                <input type="hidden" name="campaign_id" value="<?php echo (int)$edit_campaign['id']; ?>">
             </form>
         </div>
     <?php endif; ?>
@@ -368,11 +467,14 @@ $don_summary = $don_summary_stmt->fetch();
 
         <div class="card">
             <h3>My Campaigns & Record Expenses</h3>
-            <p class="text-muted mb-15">Edits to your campaigns require admin approval; you can also record post-campaign expenses here.</p>
+            <p class="text-muted mb-15">Edits or deletion requests for your campaigns require admin approval; you can also record post-campaign expenses here.</p>
 
             <?php if (count($my_campaigns) > 0): ?>
                 <?php foreach ($my_campaigns as $camp): ?>
-                    <?php $displayImg = $camp['campaign_image'] ?? ($camp['req_image'] ?? ''); ?>
+                    <?php
+                        $displayImg = $camp['campaign_image'] ?? ($camp['req_image'] ?? '');
+                        $pendingItem = $pending_camp_edits[(int)$camp['id']] ?? null;
+                    ?>
                     <div class="card nested-card">
                         <?php if (!empty($displayImg)): ?>
                             <div class="dashboard-camp-banner">
@@ -383,8 +485,12 @@ $don_summary = $don_summary_stmt->fetch();
                         <div class="flex-between-center">
                             <div>
                                 <h4 class="m-0 d-inline-block"><?php echo htmlspecialchars($camp['title']); ?></h4>
-                                <?php if (isset($pending_camp_edits[(int)$camp['id']])): ?>
-                                    <span class="badge-pending ml-8">Edit Pending Approval</span>
+                                <?php if ($pendingItem): ?>
+                                    <?php if (($pendingItem['request_type'] ?? 'edit') === 'delete'): ?>
+                                        <span class="badge-rejected ml-8">Deletion Pending Approval</span>
+                                    <?php else: ?>
+                                        <span class="badge-pending ml-8">Edit Pending Approval</span>
+                                    <?php endif; ?>
                                 <?php endif; ?>
                             </div>
                             <a href="dashboard.php?edit_campaign=<?php echo (int)$camp['id']; ?>" class="btn-secondary btn-xs">Edit Campaign</a>
