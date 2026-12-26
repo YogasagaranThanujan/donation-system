@@ -1,6 +1,7 @@
 <?php
 session_start();
 require_once 'db.php';
+require_once 'helpers.php';
 require_once 'ui_widgets.php';
 
 if (!isset($_SESSION['user_id'])) {
@@ -59,7 +60,6 @@ $user_id = (int)$_SESSION['user_id'];
 $message = "";
 $error = "";
 
-// Fetch logged-in user details
 $user_stmt = $pdo->prepare("SELECT * FROM users WHERE id = ?");
 $user_stmt->execute([$user_id]);
 $user = $user_stmt->fetch();
@@ -72,9 +72,10 @@ if (!$user) {
 
 $is_creator_role = in_array($user['role'], ['requester', 'organization'], true);
 
-// Handle Edit Own Campaign Form Submission -> Queue for Admin Approval
 if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action']) && $_POST['action'] == 'edit_my_campaign') {
-    if (!$is_creator_role) {
+    if (!verifyCsrf($_POST['csrf_token'] ?? null)) {
+        $error = "Invalid form token. Please refresh and try again.";
+    } elseif (!$is_creator_role) {
         $error = "You do not have permission to edit campaigns.";
     } else {
         $camp_id = (int)($_POST['campaign_id'] ?? 0);
@@ -134,9 +135,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action']) && $_POST['a
     }
 }
 
-// Handle Delete Own Campaign Request -> Queue for Admin Approval
 if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action']) && $_POST['action'] == 'request_delete_campaign') {
-    if (!$is_creator_role) {
+    if (!verifyCsrf($_POST['csrf_token'] ?? null)) {
+        $error = "Invalid form token. Please refresh and try again.";
+    } elseif (!$is_creator_role) {
         $error = "You do not have permission to delete campaigns.";
     } else {
         $camp_id = (int)($_POST['campaign_id'] ?? 0);
@@ -158,25 +160,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action']) && $_POST['a
                 } elseif ($pending_row) {
                     $upd_del = $pdo->prepare("
                         UPDATE pending_campaign_edits
-                        SET request_type = 'delete',
-                            title = ?,
-                            description = ?,
-                            target_amount = ?,
-                            start_date = ?,
-                            end_date = ?,
-                            campaign_image = ?,
-                            created_at = CURRENT_TIMESTAMP
+                        SET request_type = 'delete', title = ?, description = ?, target_amount = ?, start_date = ?, end_date = ?, campaign_image = ?, created_at = CURRENT_TIMESTAMP
                         WHERE id = ? AND user_id = ? AND status = 'pending'
                     ");
                     $upd_del->execute([
-                        $currentCamp['title'],
-                        $currentCamp['description'],
-                        $currentCamp['target_amount'],
-                        $currentCamp['start_date'],
-                        $currentCamp['end_date'],
-                        $currentCamp['campaign_image'],
-                        $pending_row['id'],
-                        $user_id
+                        $currentCamp['title'], $currentCamp['description'], $currentCamp['target_amount'],
+                        $currentCamp['start_date'], $currentCamp['end_date'], $currentCamp['campaign_image'],
+                        $pending_row['id'], $user_id
                     ]);
                     $message = "Campaign deletion request submitted for administrator approval!";
                 } else {
@@ -185,13 +175,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action']) && $_POST['a
                         VALUES (?, 'delete', ?, ?, ?, ?, ?, ?, ?, 'pending')
                     ");
                     $ins_del->execute([
-                        $camp_id,
-                        $user_id,
-                        $currentCamp['title'],
-                        $currentCamp['description'],
-                        $currentCamp['target_amount'],
-                        $currentCamp['start_date'],
-                        $currentCamp['end_date'],
+                        $camp_id, $user_id, $currentCamp['title'], $currentCamp['description'],
+                        $currentCamp['target_amount'], $currentCamp['start_date'], $currentCamp['end_date'],
                         $currentCamp['campaign_image']
                     ]);
                     $message = "Campaign deletion request submitted for administrator approval!";
@@ -203,23 +188,24 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action']) && $_POST['a
     }
 }
 
-// Handle Expense Form Submission
 if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['expense_campaign_id'])) {
-    if (!$is_creator_role) {
+    if (!verifyCsrf($_POST['csrf_token'] ?? null)) {
+        $error = "Invalid form token. Please refresh and try again.";
+    } elseif (!$is_creator_role) {
         $error = "You do not have permission to record campaign expenses.";
     } else {
         $campaign_id = (int)$_POST['expense_campaign_id'];
-        $amount = trim($_POST['expense_amount']);
-        $description = trim($_POST['expense_description']);
-        $spent_date = $_POST['spent_date'];
+        $amount = trim($_POST['expense_amount'] ?? '');
+        $description = trim($_POST['expense_description'] ?? '');
+        $spent_date = $_POST['spent_date'] ?? '';
 
-        if (!empty($amount) && !empty($description) && !empty($spent_date)) {
+        if (is_numeric($amount) && (float)$amount > 0 && !empty($description) && !empty($spent_date)) {
             try {
                 $own_stmt = $pdo->prepare("SELECT id FROM campaigns WHERE id = ? AND creator_id = ?");
                 $own_stmt->execute([$campaign_id, $user_id]);
                 if ($own_stmt->fetch()) {
                     $stmt = $pdo->prepare("INSERT INTO expenses (campaign_id, amount, description, spent_date) VALUES (?, ?, ?, ?)");
-                    $stmt->execute([$campaign_id, $amount, $description, $spent_date]);
+                    $stmt->execute([$campaign_id, (float)$amount, $description, $spent_date]);
                     $message = "Expense successfully recorded!";
                 } else {
                     $error = "Invalid campaign selected.";
@@ -228,17 +214,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['expense_campaign_id'])
                 $error = "Error recording expense: " . $e->getMessage();
             }
         } else {
-            $error = "Please fill in all expense fields.";
+            $error = "Please fill in all expense fields with a valid amount.";
         }
     }
 }
 
-// Check if user has a pending profile edit
 $pe_stmt = $pdo->prepare("SELECT id, created_at FROM pending_profile_edits WHERE user_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1");
 $pe_stmt->execute([$user_id]);
 $pending_profile_edit = $pe_stmt->fetch();
 
-// Check if editing one of user's own campaigns
 $edit_campaign = null;
 if ($is_creator_role && isset($_GET['edit_campaign']) && ctype_digit($_GET['edit_campaign'])) {
     $edit_id = (int)$_GET['edit_campaign'];
@@ -247,12 +231,10 @@ if ($is_creator_role && isset($_GET['edit_campaign']) && ctype_digit($_GET['edit
     $edit_campaign = $edit_stmt->fetch();
 }
 
-// Fetch user's help requests
 $requests_stmt = $pdo->prepare("SELECT * FROM help_requests WHERE user_id = ? ORDER BY created_at DESC");
 $requests_stmt->execute([$user_id]);
 $my_requests = $requests_stmt->fetchAll();
 
-// Fetch campaigns created by this user
 $campaigns_stmt = $pdo->prepare("
     SELECT c.*, hr.campaign_image AS req_image
     FROM campaigns c
@@ -263,7 +245,6 @@ $campaigns_stmt = $pdo->prepare("
 $campaigns_stmt->execute([$user_id]);
 $my_campaigns = $campaigns_stmt->fetchAll();
 
-// Fetch user's pending campaign edits/deletes keyed by campaign_id
 $pending_camp_stmt = $pdo->prepare("SELECT * FROM pending_campaign_edits WHERE user_id = ? AND status = 'pending'");
 $pending_camp_stmt->execute([$user_id]);
 $pending_camp_edits = [];
@@ -271,7 +252,6 @@ foreach ($pending_camp_stmt->fetchAll() as $pce) {
     $pending_camp_edits[(int)$pce['campaign_id']] = $pce;
 }
 
-// Fetch user's donation summary
 $don_summary_stmt = $pdo->prepare("SELECT COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS total FROM donations WHERE donor_id = ?");
 $don_summary_stmt->execute([$user_id]);
 $don_summary = $don_summary_stmt->fetch();
@@ -280,7 +260,7 @@ $don_summary = $don_summary_stmt->fetch();
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>My Profile - Donation & Fundraising System</title>
+    <title>My Profile - Donation &amp; Fundraising System</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -293,6 +273,8 @@ $don_summary = $don_summary_stmt->fetch();
         <div class="nav-links">
             <?php renderNotificationBell($notif_unread_count, $notif_items, false); ?>
             <a href="index.php">View Portal</a>
+            <a href="vision_mission.php">Vision &amp; Mission</a>
+            <a href="contact.php">Contact Us</a>
             <a href="donation_history.php">My Donations</a>
             <a href="logout.php" class="logout-btn">Logout</a>
         </div>
@@ -305,7 +287,6 @@ $don_summary = $don_summary_stmt->fetch();
         <div class="message error"><?php echo htmlspecialchars($error); ?></div>
     <?php endif; ?>
 
-    <!-- PROFILE OVERVIEW CARD WITH EDIT PROFILE & SUBMIT REQUEST BUTTONS -->
     <div class="card card-subtle">
         <div class="flex-between-start">
             <div>
@@ -364,6 +345,7 @@ $don_summary = $don_summary_stmt->fetch();
             <?php endif; ?>
 
             <form action="dashboard.php" method="POST" enctype="multipart/form-data">
+                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(csrfToken()); ?>">
                 <input type="hidden" name="action" value="edit_my_campaign">
                 <input type="hidden" name="campaign_id" value="<?php echo (int)$edit_campaign['id']; ?>">
 
@@ -425,6 +407,7 @@ $don_summary = $don_summary_stmt->fetch();
                 method="POST"
                 onsubmit="return confirm('Request permanent deletion of this campaign? It will be deleted once an administrator approves.');"
             >
+                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(csrfToken()); ?>">
                 <input type="hidden" name="action" value="request_delete_campaign">
                 <input type="hidden" name="campaign_id" value="<?php echo (int)$edit_campaign['id']; ?>">
             </form>
@@ -466,7 +449,7 @@ $don_summary = $don_summary_stmt->fetch();
         </div>
 
         <div class="card">
-            <h3>My Campaigns & Record Expenses</h3>
+            <h3>My Campaigns &amp; Record Expenses</h3>
             <p class="text-muted mb-15">Edits or deletion requests for your campaigns require admin approval; you can also record post-campaign expenses here.</p>
 
             <?php if (count($my_campaigns) > 0): ?>
@@ -528,6 +511,7 @@ $don_summary = $don_summary_stmt->fetch();
                         <div class="expense-form">
                             <strong class="text-heading-dark">Record a New Expense:</strong>
                             <form action="dashboard.php" method="POST" class="mt-8">
+                                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(csrfToken()); ?>">
                                 <input type="hidden" name="expense_campaign_id" value="<?php echo (int)$camp['id']; ?>">
                                 <div class="allocation-row">
                                     <input type="number" step="0.01" name="expense_amount" placeholder="Amount Spent (Rs.)" required>

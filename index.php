@@ -1,41 +1,52 @@
 <?php
 session_start();
 require_once 'db.php';
+require_once 'helpers.php';
 require_once 'ui_widgets.php';
 
 $message = "";
+$error = "";
 $search_campaign = trim($_GET['search_campaign'] ?? '');
 
-// Handle Donation Form Submission
 if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['donate_campaign_id'])) {
     if (!isset($_SESSION['user_id'])) {
         header("Location: login.php");
         exit();
     }
-    $campaign_id = $_POST['donate_campaign_id'];
-    $donor_id = $_SESSION['user_id'];
-    $amount = trim($_POST['donation_amount']);
-    if ($amount > 0) {
-        try {
-            $pdo->beginTransaction();
-            // 1. Insert into donations table
-            $don_stmt = $pdo->prepare("INSERT INTO donations (campaign_id, donor_id, amount, payment_method) VALUES (?, ?, ?, 'Simulated Direct Pay')");
-            $don_stmt->execute([$campaign_id, $donor_id, $amount]);
-            // 2. Update campaign collected_amount
-            $up_stmt = $pdo->prepare("UPDATE campaigns SET collected_amount = collected_amount + ? WHERE id = ?");
-            $up_stmt->execute([$amount, $campaign_id]);
-            $pdo->commit();
-            $message = "Thank you! Your donation of Rs. " . number_format($amount, 2) . " was successfully recorded.";
-        } catch (Exception $e) {
-            $pdo->rollBack();
-            $message = "Error processing donation: " . $e->getMessage();
-        }
+    if (!verifyCsrf($_POST['csrf_token'] ?? null)) {
+        $error = "Invalid request token. Please refresh and try again.";
     } else {
-        $message = "Please enter a valid donation amount.";
+        $campaign_id = (int)$_POST['donate_campaign_id'];
+        $donor_id = (int)$_SESSION['user_id'];
+        $amount = trim($_POST['donation_amount'] ?? '');
+
+        if ($campaign_id > 0 && is_numeric($amount) && (float)$amount >= 1) {
+            $amt = (float)$amount;
+            try {
+                $pdo->beginTransaction();
+                $camp_check = $pdo->prepare("SELECT id FROM campaigns WHERE id = ? AND status = 'active' LIMIT 1");
+                $camp_check->execute([$campaign_id]);
+                if (!$camp_check->fetch()) {
+                    $pdo->rollBack();
+                    $error = "This campaign is not accepting donations.";
+                } else {
+                    $don_stmt = $pdo->prepare("INSERT INTO donations (campaign_id, donor_id, amount, payment_method) VALUES (?, ?, ?, 'Simulated Direct Pay')");
+                    $don_stmt->execute([$campaign_id, $donor_id, $amt]);
+                    $up_stmt = $pdo->prepare("UPDATE campaigns SET collected_amount = collected_amount + ? WHERE id = ?");
+                    $up_stmt->execute([$amt, $campaign_id]);
+                    $pdo->commit();
+                    $message = "Thank you! Your donation of Rs. " . number_format($amt, 2) . " was successfully recorded.";
+                }
+            } catch (Exception $e) {
+                $pdo->rollBack();
+                $error = "Error processing donation: " . $e->getMessage();
+            }
+        } else {
+            $error = "Please enter a valid donation amount (minimum Rs. 1.00).";
+        }
     }
 }
 
-// Fetch active campaigns (filtered if search_campaign is provided)
 $sql = "
     SELECT c.*, u.name as creator_name, u.role as creator_role, hr.id as help_request_id, COALESCE(c.campaign_image, hr.campaign_image) as campaign_image
     FROM campaigns c
@@ -58,7 +69,6 @@ $campaigns_stmt = $pdo->prepare($sql);
 $campaigns_stmt->execute($params);
 $campaigns = $campaigns_stmt->fetchAll();
 
-// Preload allocations for all fetched campaigns
 $allocations_by_req = [];
 $req_ids = array_values(array_filter(array_unique(array_column($campaigns, 'help_request_id'))));
 if (count($req_ids) > 0) {
@@ -70,7 +80,6 @@ if (count($req_ids) > 0) {
     }
 }
 
-// Categorize into: Closing Soon (within 7 days), Recently Launched (within 7 days), and All Active Campaigns
 $today = new DateTimeImmutable('today');
 $closing_soon_days = 7;
 $recent_launch_days = 7;
@@ -104,7 +113,6 @@ foreach ($campaigns as &$camp) {
 }
 unset($camp);
 
-// Sort closing soon by nearest deadline first
 usort($closing_soon_campaigns, function ($a, $b) {
     return ($a['_days_left'] ?? 9999) <=> ($b['_days_left'] ?? 9999);
 });
@@ -115,7 +123,41 @@ foreach ($campaigns as $camp) {
     }
 }
 
-// Helper to render a single campaign card
+$hero_slides = [];
+foreach ($campaigns as $camp) {
+    if (!empty($camp['campaign_image'])) {
+        $hero_slides[] = [
+            'image'   => $camp['campaign_image'],
+            'title'   => $camp['title'],
+            'caption' => 'Target Rs. ' . number_format((float)$camp['target_amount'], 2) . ' · Collected Rs. ' . number_format((float)$camp['collected_amount'], 2),
+            'url'     => 'campaign_details.php?id=' . (int)$camp['id'],
+            'cta'     => 'View Campaign',
+        ];
+    }
+    if (count($hero_slides) >= 5) {
+        break;
+    }
+}
+
+if (empty($hero_slides)) {
+    $hero_slides = [
+        [
+            'image'   => 'Images/Logo.jpg',
+            'title'   => 'Every Helping Hand Matters',
+            'caption' => 'Verified community appeals, transparent budgets, and tracked impact.',
+            'url'     => 'vision_mission.php',
+            'cta'     => 'Our Vision & Mission',
+        ],
+        [
+            'image'   => 'Images/Logo.jpg',
+            'title'   => 'Support Verified Causes',
+            'caption' => 'Join as a donor or submit a request for admin verification.',
+            'url'     => 'register.php',
+            'cta'     => 'Join OpenHands',
+        ],
+    ];
+}
+
 function renderCampaignCard(array $camp, array $allocations_by_req, string $search_campaign, string $badge_type = ''): void
 {
     $percent = ($camp['target_amount'] > 0) ? min(100, round(($camp['collected_amount'] / $camp['target_amount']) * 100)) : 0;
@@ -203,7 +245,8 @@ function renderCampaignCard(array $camp, array $allocations_by_req, string $sear
         <div class="campaign-card-footer">
             <?php if (isset($_SESSION['user_id'])): ?>
                 <form action="<?php echo htmlspecialchars($form_action); ?>" method="POST" class="donate-form">
-                    <input type="hidden" name="donate_campaign_id" value="<?php echo $camp['id']; ?>">
+                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(csrfToken()); ?>">
+                    <input type="hidden" name="donate_campaign_id" value="<?php echo (int)$camp['id']; ?>">
                     <input type="number" step="0.01" name="donation_amount" placeholder="Enter Amount (Rs.)" required min="1">
                     <button type="submit" class="btn-donate">Donate Now</button>
                 </form>
@@ -238,6 +281,8 @@ $is_admin = (($_SESSION['role'] ?? '') === 'admin');
         </a>
 
         <div class="nav-links">
+            <a href="vision_mission.php">Vision &amp; Mission</a>
+            <a href="contact.php">Contact Us</a>
             <?php if (isset($_SESSION['user_id'])): ?>
                 <span>Hello, <?php echo htmlspecialchars($_SESSION['name']); ?></span>
                 <?php renderNotificationBell($notif_unread_count, $notif_items, $is_admin); ?>
@@ -260,6 +305,46 @@ $is_admin = (($_SESSION['role'] ?? '') === 'admin');
     <?php if (!empty($message)): ?>
         <div class="message"><?php echo htmlspecialchars($message); ?></div>
     <?php endif; ?>
+    <?php if (!empty($error)): ?>
+        <div class="message error"><?php echo htmlspecialchars($error); ?></div>
+    <?php endif; ?>
+
+    <div class="hero-slider" id="heroSlider" aria-label="Featured Campaigns">
+        <div class="hero-slides-track" id="heroSlidesTrack">
+            <?php foreach ($hero_slides as $idx => $slide): ?>
+                <div class="hero-slide">
+                    <img
+                        src="<?php echo htmlspecialchars($slide['image']); ?>"
+                        alt="<?php echo htmlspecialchars($slide['title']); ?>"
+                        class="<?php echo ($slide['image'] === 'Images/Logo.jpg') ? 'hero-slide-logo-fallback' : ''; ?>"
+                    >
+                    <div class="hero-slide-overlay">
+                        <span class="hero-badge">Featured <?php echo $idx + 1; ?> / <?php echo count($hero_slides); ?></span>
+                        <h3><?php echo htmlspecialchars($slide['title']); ?></h3>
+                        <p><?php echo htmlspecialchars($slide['caption']); ?></p>
+                        <a href="<?php echo htmlspecialchars($slide['url']); ?>" class="btn btn-donate btn-sm">
+                            <?php echo htmlspecialchars($slide['cta']); ?>
+                        </a>
+                    </div>
+                </div>
+            <?php endforeach; ?>
+        </div>
+
+        <?php if (count($hero_slides) > 1): ?>
+            <button type="button" class="hero-arrow hero-prev" id="heroPrev" aria-label="Previous slide">&#10094;</button>
+            <button type="button" class="hero-arrow hero-next" id="heroNext" aria-label="Next slide">&#10095;</button>
+            <div class="hero-dots" id="heroDots" role="tablist" aria-label="Slide navigation">
+                <?php foreach ($hero_slides as $idx => $_): ?>
+                    <button
+                        type="button"
+                        class="hero-dot <?php echo $idx === 0 ? 'active' : ''; ?>"
+                        data-slide="<?php echo $idx; ?>"
+                        aria-label="Go to slide <?php echo $idx + 1; ?>"
+                    ></button>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
+    </div>
 
     <div class="sub-header-bar">
         <h3>Fundraising Campaigns</h3>
@@ -278,7 +363,6 @@ $is_admin = (($_SESSION['role'] ?? '') === 'admin');
     </div>
 
     <?php if (count($campaigns) > 0): ?>
-        <!-- 1. Campaigns Going to Finish Soon (Top) -->
         <div class="section-band section-band-closing">
             <div class="section-header-row">
                 <div class="section-heading-group">
@@ -302,7 +386,6 @@ $is_admin = (($_SESSION['role'] ?? '') === 'admin');
             <?php endif; ?>
         </div>
 
-        <!-- 2. Recently Launched Campaigns (Below) -->
         <div class="section-band section-band-recent">
             <div class="section-header-row">
                 <div class="section-heading-group">
@@ -326,7 +409,6 @@ $is_admin = (($_SESSION['role'] ?? '') === 'admin');
             <?php endif; ?>
         </div>
 
-        <!-- 3. All Active Campaigns (Bottom) -->
         <div class="section-band section-band-all">
             <div class="section-header-row">
                 <div class="section-heading-group">
@@ -357,5 +439,50 @@ $is_admin = (($_SESSION['role'] ?? '') === 'admin');
     <?php endif; ?>
 </div>
 <?php renderFloatingHelpButton($admin_contact_email); ?>
+<script>
+(function () {
+    const slider = document.getElementById('heroSlider');
+    const track = document.getElementById('heroSlidesTrack');
+    if (!slider || !track) return;
+
+    const slides = track.querySelectorAll('.hero-slide');
+    const dots = slider.querySelectorAll('.hero-dot');
+    const prevBtn = document.getElementById('heroPrev');
+    const nextBtn = document.getElementById('heroNext');
+    const total = slides.length;
+    if (total <= 1) return;
+
+    let current = 0;
+    let timer = null;
+
+    function goTo(index) {
+        current = (index + total) % total;
+        track.style.transform = `translateX(-${current * 100}%)`;
+        dots.forEach((dot, i) => dot.classList.toggle('active', i === current));
+    }
+
+    function startAuto() {
+        stopAuto();
+        timer = setInterval(() => goTo(current + 1), 4500);
+    }
+
+    function stopAuto() {
+        if (timer) clearInterval(timer);
+    }
+
+    prevBtn?.addEventListener('click', () => { goTo(current - 1); startAuto(); });
+    nextBtn?.addEventListener('click', () => { goTo(current + 1); startAuto(); });
+    dots.forEach(dot => {
+        dot.addEventListener('click', () => {
+            goTo(Number(dot.dataset.slide));
+            startAuto();
+        });
+    });
+
+    slider.addEventListener('mouseenter', stopAuto);
+    slider.addEventListener('mouseleave', startAuto);
+    startAuto();
+})();
+</script>
 </body>
 </html>

@@ -5,8 +5,8 @@ require_once 'db.php';
 $message = "";
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
-    $email = trim($_POST['email']);
-    $password = $_POST['password'];
+    $email = trim($_POST['email'] ?? '');
+    $password = $_POST['password'] ?? '';
 
     if (!empty($email) && !empty($password)) {
         $stmt = $pdo->prepare("SELECT * FROM users WHERE email = ?");
@@ -19,6 +19,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             } elseif ($user['status'] === 'rejected') {
                 $message = "Your registration was rejected by an administrator.";
             } else {
+                session_regenerate_id(true);
                 $_SESSION['user_id'] = $user['id'];
                 $_SESSION['name'] = $user['name'];
                 $_SESSION['email'] = $user['email'];
@@ -61,7 +62,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         <p class="auth-subtext">Welcome back to our caring family — sign in to continue</p>
     </div>
 
-    <?php if (!empty($message)) echo "<div class='message error'>" . htmlspecialchars($message) . "</div>"; ?>
+    <?php if (!empty($message)): ?>
+        <div class="message error"><?php echo htmlspecialchars($message); ?></div>
+    <?php endif; ?>
 
     <form action="login.php" method="POST">
         <div class="form-group">
@@ -77,6 +80,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
     <div class="auth-footer-links">
         <p class="text-muted">Don't have an account? <a href="register.php" class="auth-link">Register here</a></p>
+        <p class="text-muted mt-8">
+            <a href="vision_mission.php" class="auth-link">Vision &amp; Mission</a> &middot;
+            <a href="contact.php" class="auth-link">Contact Us</a>
+        </p>
     </div>
 </div>
 </body>

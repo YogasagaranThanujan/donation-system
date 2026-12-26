@@ -366,6 +366,135 @@ body.login-page {
 }
 
 /* ==========================================
+   3b. Hero Sliding Banner (index.php)
+   ========================================== */
+.hero-slider {
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--radius-md);
+    margin: 16px 0 24px;
+    background: var(--primary);
+    border: 1px solid var(--border-light);
+    box-shadow: var(--shadow-md);
+}
+
+.hero-slides-track {
+    display: flex;
+    transition: transform 0.55s ease;
+    will-change: transform;
+}
+
+.hero-slide {
+    position: relative;
+    min-width: 100%;
+    height: 320px;
+}
+
+.hero-slide img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.hero-slide img.hero-slide-logo-fallback {
+    object-fit: contain;
+    background: var(--surface-subtle);
+    padding: 36px;
+}
+
+.hero-slide-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: flex-start;
+    padding: 28px 56px 42px;
+    background: linear-gradient(90deg, rgba(24, 28, 60, 0.84) 0%, rgba(24, 28, 60, 0.44) 60%, rgba(24, 28, 60, 0.14) 100%);
+    color: #ffffff;
+}
+
+.hero-badge {
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    background: rgba(255, 255, 255, 0.18);
+    padding: 4px 11px;
+    border-radius: 9999px;
+    margin-bottom: 10px;
+}
+
+.hero-slide-overlay h3 {
+    margin: 0 0 6px;
+    font-size: 26px;
+    color: #ffffff;
+}
+
+.hero-slide-overlay p {
+    margin: 0 0 14px;
+    font-size: 14px;
+    color: #f3f4f8;
+    max-width: 560px;
+}
+
+.hero-arrow {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.9);
+    color: var(--primary);
+    font-size: 18px;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+}
+
+.hero-arrow:hover {
+    background: #ffffff;
+    color: var(--primary-hover);
+}
+
+.hero-prev { left: 14px; }
+.hero-next { right: 14px; }
+
+.hero-dots {
+    position: absolute;
+    bottom: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 8px;
+}
+
+.hero-dot {
+    width: 10px;
+    height: 10px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.45);
+    cursor: pointer;
+    box-shadow: none;
+}
+
+.hero-dot.active {
+    background: #ffffff;
+    transform: scale(1.2);
+}
+
+@media (max-width: 700px) {
+    .hero-slide { height: 240px; }
+    .hero-slide-overlay { padding: 18px 44px 34px; }
+    .hero-slide-overlay h3 { font-size: 20px; }
+}
+
+/* ==========================================
    4. Highlighted Campaign Sections & Cards (index.php)
    ========================================== */
 .sub-header-bar {
@@ -455,7 +584,6 @@ body.login-page {
     letter-spacing: 0.02em;
 }
 
-/* --- Band 1: Campaigns Going to Finish Soon (Urgent Amber / Crimson Accent) --- */
 .section-band-closing {
     background: linear-gradient(180deg, #fff7ed 0%, #fffbeb 100%);
     border: 1px solid #fdba74;
@@ -491,7 +619,6 @@ body.login-page {
     box-shadow: 0 14px 28px rgba(220, 38, 38, 0.15);
 }
 
-/* --- Band 2: Recently Launched Campaigns (Fresh Emerald / Teal Accent) --- */
 .section-band-recent {
     background: linear-gradient(180deg, #f0fdf4 0%, #ecfdf5 100%);
     border: 1px solid #86efac;
@@ -527,7 +654,6 @@ body.login-page {
     box-shadow: 0 14px 28px rgba(22, 163, 74, 0.15);
 }
 
-/* --- Band 3: All Active Campaigns (Royal Indigo / Warm Gold Accent) --- */
 .section-band-all {
     background: linear-gradient(180deg, #f8fafc 0%, #fffbf5 100%);
     border: 1px solid #c7d2fe;
@@ -1148,7 +1274,6 @@ button:focus-visible,
     box-shadow: 0 0 0 3px var(--primary-soft);
 }
 
-/* Side-by-side button spacing inside table action cells */
 td .btn,
 td .btn-approve,
 td .btn-reject,
@@ -1192,7 +1317,6 @@ td .btn-doc:last-child {
     border-radius: 8px;
 }
 
-/* Positive / Approve / Donate */
 .btn-success,
 .btn-donate,
 .btn-approve {
@@ -1216,7 +1340,6 @@ td .btn-doc:last-child {
     box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.25);
 }
 
-/* Destructive / Reject / Delete (Crisp Tinted-Rose Surface -> Rich Crimson Hover) */
 .btn-danger,
 .btn-reject {
     background: linear-gradient(180deg, #fff5f5 0%, #fee2e2 100%);
@@ -1238,7 +1361,6 @@ td .btn-doc:last-child {
     box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.24);
 }
 
-/* Secondary / View File / Edit */
 .btn-secondary,
 .btn-doc {
     background: linear-gradient(180deg, #f0f9ff 0%, #e0f2fe 100%);
@@ -1260,7 +1382,6 @@ td .btn-doc:last-child {
     box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.22);
 }
 
-/* Logout Button */
 .logout-btn {
     background: #fff5f5 !important;
     color: #b91c1c !important;
@@ -1814,7 +1935,8 @@ tbody tr:hover td {
 @media print {
     .no-print,
     .floating-help-btn,
-    .notif-wrapper {
+    .notif-wrapper,
+    .hero-slider {
         display: none !important;
     }
     body {

@@ -1,6 +1,7 @@
 <?php
 session_start();
 require_once 'db.php';
+require_once 'helpers.php';
 require_once 'ui_widgets.php';
 
 if (!isset($_SESSION['user_id'])) {
@@ -11,17 +12,6 @@ if (!isset($_SESSION['user_id'])) {
 $logged_in_id = (int)$_SESSION['user_id'];
 $is_admin = (($_SESSION['role'] ?? '') === 'admin');
 
-function normalizeNicOrReg(?string $val): ?string {
-    $clean = strtoupper(trim((string)($val ?? '')));
-    return $clean !== '' ? $clean : null;
-}
-
-function normalizeMobile(?string $val): ?string {
-    $clean = preg_replace('/[\s\-]+/', '', trim((string)($val ?? '')));
-    return $clean !== '' ? $clean : null;
-}
-
-// Admins manage other users' profiles via ?user_id=...; regular users manage their own profile
 if ($is_admin) {
     $target_user_id = 0;
     if (isset($_GET['user_id']) && ctype_digit($_GET['user_id'])) {
@@ -49,114 +39,118 @@ if (!$user) {
     die("User account not found.");
 }
 
-// Check if user already has a pending profile edit request
 $pending_stmt = $pdo->prepare("SELECT * FROM pending_profile_edits WHERE user_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1");
 $pending_stmt->execute([$target_user_id]);
 $pending_edit = $pending_stmt->fetch();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $name = trim($_POST['name'] ?? '');
-    $email = trim($_POST['email'] ?? '');
-    $nic_or_reg_no = normalizeNicOrReg($_POST['nic_or_reg_no'] ?? '');
-    $mobile_number = normalizeMobile($_POST['mobile_number'] ?? '');
-    $address = trim($_POST['address'] ?? '');
-    $password = $_POST['password'] ?? '';
-
-    if ($name === '' || $email === '' || $nic_or_reg_no === null || $mobile_number === null || $address === '') {
-        $error = "Please fill in all required profile fields.";
-    } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-        $error = "Please enter a valid email address.";
+    if (!verifyCsrf($_POST['csrf_token'] ?? null)) {
+        $error = "Invalid form token. Please refresh and try again.";
     } else {
-        $dup_sql = "
-            SELECT email, nic_or_reg_no, mobile_number
-            FROM users
-            WHERE id != ?
-              AND (
-                    LOWER(TRIM(email)) = LOWER(?)
-                 OR UPPER(TRIM(nic_or_reg_no)) = ?
-                 OR REPLACE(REPLACE(TRIM(mobile_number), ' ', ''), '-', '') = ?
-              )
-            LIMIT 1
-        ";
-        $dup_stmt = $pdo->prepare($dup_sql);
-        $dup_stmt->execute([$target_user_id, $email, $nic_or_reg_no, $mobile_number]);
-        $dup_user = $dup_stmt->fetch(PDO::FETCH_ASSOC);
+        $name = trim($_POST['name'] ?? '');
+        $email = trim($_POST['email'] ?? '');
+        $nic_or_reg_no = normalizeNicOrReg($_POST['nic_or_reg_no'] ?? '');
+        $mobile_number = normalizeMobile($_POST['mobile_number'] ?? '');
+        $address = trim($_POST['address'] ?? '');
+        $password = $_POST['password'] ?? '';
 
-        if ($dup_user) {
-            if (strcasecmp((string)$dup_user['email'], $email) === 0) {
-                $error = "That email address is already used by another account.";
-            } elseif (strtoupper(trim((string)$dup_user['nic_or_reg_no'])) === $nic_or_reg_no) {
-                $error = "That NIC / Registration Number is already used by another account.";
-            } else {
-                $error = "That mobile number is already used by another account.";
-            }
+        if ($name === '' || $email === '' || $nic_or_reg_no === null || $mobile_number === null || $address === '') {
+            $error = "Please fill in all required profile fields.";
+        } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $error = "Please enter a valid email address.";
         } else {
-            try {
-                if ($is_admin) {
-                    $role = $user['role'];
-                    $status = $user['status'];
-                    $allowed_roles = ['donor', 'requester', 'organization', 'admin'];
-                    $allowed_statuses = ['pending', 'approved', 'rejected'];
-                    if (in_array($_POST['role'] ?? '', $allowed_roles, true)) {
-                        $role = $_POST['role'];
-                    }
-                    if (in_array($_POST['status'] ?? '', $allowed_statuses, true)) {
-                        $status = $_POST['status'];
-                    }
+            $dup_sql = "
+                SELECT email, nic_or_reg_no, mobile_number
+                FROM users
+                WHERE id != ?
+                  AND (
+                        LOWER(TRIM(email)) = LOWER(?)
+                     OR UPPER(TRIM(nic_or_reg_no)) = ?
+                     OR REPLACE(REPLACE(TRIM(mobile_number), ' ', ''), '-', '') = ?
+                  )
+                LIMIT 1
+            ";
+            $dup_stmt = $pdo->prepare($dup_sql);
+            $dup_stmt->execute([$target_user_id, $email, $nic_or_reg_no, $mobile_number]);
+            $dup_user = $dup_stmt->fetch(PDO::FETCH_ASSOC);
 
-                    if (!empty($password)) {
-                        $hashed_password = password_hash($password, PASSWORD_DEFAULT);
-                        $upd_stmt = $pdo->prepare("
-                            UPDATE users
-                            SET name = ?, email = ?, password = ?, role = ?, nic_or_reg_no = ?, address = ?, mobile_number = ?, status = ?
-                            WHERE id = ?
-                        ");
-                        $upd_stmt->execute([
-                            $name, $email, $hashed_password, $role, $nic_or_reg_no, $address, $mobile_number, $status, $target_user_id
-                        ]);
-                    } else {
-                        $upd_stmt = $pdo->prepare("
-                            UPDATE users
-                            SET name = ?, email = ?, role = ?, nic_or_reg_no = ?, address = ?, mobile_number = ?, status = ?
-                            WHERE id = ?
-                        ");
-                        $upd_stmt->execute([
-                            $name, $email, $role, $nic_or_reg_no, $address, $mobile_number, $status, $target_user_id
-                        ]);
-                    }
-
-                    $stmt->execute([$target_user_id]);
-                    $user = $stmt->fetch();
-                    $message = "User profile updated successfully!";
+            if ($dup_user) {
+                if (strcasecmp((string)$dup_user['email'], $email) === 0) {
+                    $error = "That email address is already used by another account.";
+                } elseif (strtoupper(trim((string)$dup_user['nic_or_reg_no'])) === $nic_or_reg_no) {
+                    $error = "That NIC / Registration Number is already used by another account.";
                 } else {
-                    // Regular user edit goes to admin approval queue
-                    $password_hash = !empty($password) ? password_hash($password, PASSWORD_DEFAULT) : null;
-
-                    if ($pending_edit) {
-                        $req_upd = $pdo->prepare("
-                            UPDATE pending_profile_edits
-                            SET name = ?, email = ?, password_hash = ?, nic_or_reg_no = ?, mobile_number = ?, address = ?, created_at = CURRENT_TIMESTAMP
-                            WHERE id = ? AND user_id = ? AND status = 'pending'
-                        ");
-                        $req_upd->execute([
-                            $name, $email, $password_hash, $nic_or_reg_no, $mobile_number, $address, $pending_edit['id'], $target_user_id
-                        ]);
-                    } else {
-                        $req_ins = $pdo->prepare("
-                            INSERT INTO pending_profile_edits (user_id, name, email, password_hash, nic_or_reg_no, mobile_number, address, status)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')
-                        ");
-                        $req_ins->execute([
-                            $target_user_id, $name, $email, $password_hash, $nic_or_reg_no, $mobile_number, $address
-                        ]);
-                    }
-
-                    $pending_stmt->execute([$target_user_id]);
-                    $pending_edit = $pending_stmt->fetch();
-                    $message = "Your profile changes have been submitted for admin approval!";
+                    $error = "That mobile number is already used by another account.";
                 }
-            } catch (Exception $e) {
-                $error = "Error saving profile changes: " . $e->getMessage();
+            } else {
+                try {
+                    if ($is_admin) {
+                        $role = $user['role'];
+                        $status = $user['status'];
+                        $allowed_roles = ['donor', 'requester', 'organization', 'admin'];
+                        $allowed_statuses = ['pending', 'approved', 'rejected'];
+                        if (in_array($_POST['role'] ?? '', $allowed_roles, true)) {
+                            $role = $_POST['role'];
+                        }
+                        if (in_array($_POST['status'] ?? '', $allowed_statuses, true)) {
+                            $status = $_POST['status'];
+                        }
+
+                        if (!empty($password)) {
+                            $hashed_password = password_hash($password, PASSWORD_DEFAULT);
+                            $upd_stmt = $pdo->prepare("
+                                UPDATE users
+                                SET name = ?, email = ?, password = ?, role = ?, nic_or_reg_no = ?, address = ?, mobile_number = ?, status = ?
+                                WHERE id = ?
+                            ");
+                            $upd_stmt->execute([
+                                $name, $email, $hashed_password, $role, $nic_or_reg_no, $address, $mobile_number, $status, $target_user_id
+                            ]);
+                        } else {
+                            $upd_stmt = $pdo->prepare("
+                                UPDATE users
+                                SET name = ?, email = ?, role = ?, nic_or_reg_no = ?, address = ?, mobile_number = ?, status = ?
+                                WHERE id = ?
+                            ");
+                            $upd_stmt->execute([
+                                $name, $email, $role, $nic_or_reg_no, $address, $mobile_number, $status, $target_user_id
+                            ]);
+                        }
+
+                        $stmt->execute([$target_user_id]);
+                        $user = $stmt->fetch();
+                        $message = "User profile updated successfully!";
+                    } else {
+                        $password_hash = !empty($password)
+                            ? password_hash($password, PASSWORD_DEFAULT)
+                            : ($pending_edit['password_hash'] ?? null);
+
+                        if ($pending_edit) {
+                            $req_upd = $pdo->prepare("
+                                UPDATE pending_profile_edits
+                                SET name = ?, email = ?, password_hash = ?, nic_or_reg_no = ?, mobile_number = ?, address = ?, created_at = CURRENT_TIMESTAMP
+                                WHERE id = ? AND user_id = ? AND status = 'pending'
+                            ");
+                            $req_upd->execute([
+                                $name, $email, $password_hash, $nic_or_reg_no, $mobile_number, $address, $pending_edit['id'], $target_user_id
+                            ]);
+                        } else {
+                            $req_ins = $pdo->prepare("
+                                INSERT INTO pending_profile_edits (user_id, name, email, password_hash, nic_or_reg_no, mobile_number, address, status)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')
+                            ");
+                            $req_ins->execute([
+                                $target_user_id, $name, $email, $password_hash, $nic_or_reg_no, $mobile_number, $address
+                            ]);
+                        }
+
+                        $pending_stmt->execute([$target_user_id]);
+                        $pending_edit = $pending_stmt->fetch();
+                        $message = "Your profile changes have been submitted for admin approval!";
+                    }
+                } catch (Exception $e) {
+                    $error = "Error saving profile changes: " . $e->getMessage();
+                }
             }
         }
     }
@@ -173,7 +167,7 @@ if ($is_admin) {
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title><?php echo $is_admin ? 'Manage User Profile' : 'My Profile'; ?> - Donation & Fundraising System</title>
+    <title><?php echo $is_admin ? 'Manage User Profile' : 'My Profile'; ?> - Donation &amp; Fundraising System</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -184,6 +178,8 @@ if ($is_admin) {
             <?php if (!$is_admin): ?>
                 <a href="index.php">Portal</a>
             <?php endif; ?>
+            <a href="vision_mission.php">Vision &amp; Mission</a>
+            <a href="contact.php">Contact Us</a>
         </div>
         <?php renderNotificationBell($notif_unread_count, $notif_items, $is_admin); ?>
     </div>
@@ -216,6 +212,7 @@ if ($is_admin) {
     <?php endif; ?>
 
     <form action="profile.php<?php echo $is_admin ? '?user_id=' . (int)$user['id'] : ''; ?>" method="POST">
+        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(csrfToken()); ?>">
         <input type="hidden" name="target_user_id" value="<?php echo (int)$user['id']; ?>">
 
         <div class="form-group">
