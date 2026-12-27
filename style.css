@@ -1955,3 +1955,22 @@ tbody tr:hover td {
         break-inside: avoid;
     }
 }
+
+
+/* ==========================================
+   16. Consistent Public Navigation Buttons
+   ========================================== */
+.header .nav-links a.btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 9px 16px;
+    min-height: 38px;
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    line-height: 1.25;
+    border-radius: var(--radius-sm);
+    text-decoration: none;
+    white-space: nowrap;
+}

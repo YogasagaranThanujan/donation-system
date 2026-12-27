@@ -395,8 +395,6 @@ $csrf = csrfToken();
             <span>Welcome, <strong><?php echo htmlspecialchars($_SESSION['name']); ?></strong></span>
             <?php renderNotificationBell($notif_unread_count, $notif_items, true); ?>
             <a href="reports.php" class="btn btn-secondary btn-sm">Reports</a>
-            <a href="vision_mission.php" class="btn btn-secondary btn-sm">Vision &amp; Mission</a>
-            <a href="contact.php" class="btn btn-secondary btn-sm">Contact Us</a>
             <a href="index.php" class="btn btn-secondary btn-sm">View Portal</a>
             <a href="logout.php" class="logout-btn">Logout</a>
         </div>

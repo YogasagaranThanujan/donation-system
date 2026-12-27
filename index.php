@@ -251,7 +251,7 @@ function renderCampaignCard(array $camp, array $allocations_by_req, string $sear
                     <button type="submit" class="btn-donate">Donate Now</button>
                 </form>
             <?php else: ?>
-                <p class="text-muted m-0"><a href="login.php">Login</a> to donate to this campaign.</p>
+                <p class="text-muted m-0"><a href="login.php" class="btn btn-secondary btn-sm">Login</a> to donate to this campaign.</p>
             <?php endif; ?>
         </div>
     </div>
@@ -281,8 +281,8 @@ $is_admin = (($_SESSION['role'] ?? '') === 'admin');
         </a>
 
         <div class="nav-links">
-            <a href="vision_mission.php">Vision &amp; Mission</a>
-            <a href="contact.php">Contact Us</a>
+            <a href="vision_mission.php" class="btn btn-secondary btn-sm">Vision &amp; Mission</a>
+            <a href="contact.php" class="btn btn-secondary btn-sm">Contact Us</a>
             <?php if (isset($_SESSION['user_id'])): ?>
                 <span>Hello, <?php echo htmlspecialchars($_SESSION['name']); ?></span>
                 <?php renderNotificationBell($notif_unread_count, $notif_items, $is_admin); ?>
@@ -296,8 +296,8 @@ $is_admin = (($_SESSION['role'] ?? '') === 'admin');
                 <?php endif; ?>
                 <a href="logout.php" class="logout-btn btn-sm">Logout</a>
             <?php else: ?>
-                <a href="login.php">Login</a>
-                <a href="register.php">Register</a>
+                <a href="login.php" class="btn btn-secondary btn-sm">Login</a>
+                <a href="register.php" class="btn btn-secondary btn-sm">Register</a>
             <?php endif; ?>
         </div>
     </div>

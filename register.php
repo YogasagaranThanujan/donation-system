@@ -246,11 +246,7 @@ $is_doc_required_ui = in_array($selected_role, ['requester', 'organization'], tr
     </form>
 
     <p class="text-muted auth-footer-simple">
-        Already have an account? <a href="login.php" class="auth-link">Login here</a><br>
-        <span class="d-inline-block mt-6">
-            <a href="vision_mission.php" class="auth-link">Vision &amp; Mission</a> &middot;
-            <a href="contact.php" class="auth-link">Contact Us</a>
-        </span>
+        Already have an account? <a href="login.php" class="auth-link">Login here</a>
     </p>
 </div>
 

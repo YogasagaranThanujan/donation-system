@@ -6,24 +6,22 @@ $message = "";
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $email = trim($_POST['email'] ?? '');
-    $password = $_POST['password'] ?? '';
+    $password =$_POST['password'] ?? '';
 
     if (!empty($email) && !empty($password)) {
-        $stmt = $pdo->prepare("SELECT * FROM users WHERE email = ?");
+        $stmt =$pdo->prepare("SELECT * FROM users WHERE email = ?");
         $stmt->execute([$email]);
-        $user = $stmt->fetch();
+        $user =$stmt->fetch();
 
-        if ($user && password_verify($password, $user['password'])) {
-            if ($user['status'] === 'pending') {
-                $message = "Your account is pending administrator approval.";
-            } elseif ($user['status'] === 'rejected') {
-                $message = "Your registration was rejected by an administrator.";
+        if ($user && password_verify($password,$user['password'])) {
+            if ($user['status'] === 'pending') {$message = "Your account is pending administrator approval.";
+            } elseif ($user['status'] === 'rejected') {$message = "Your registration was rejected by an administrator.";
             } else {
                 session_regenerate_id(true);
-                $_SESSION['user_id'] = $user['id'];
-                $_SESSION['name'] = $user['name'];
-                $_SESSION['email'] = $user['email'];
-                $_SESSION['role'] = $user['role'];
+                $_SESSION['user_id'] =$user['id'];
+                $_SESSION['name'] =$user['name'];
+                $_SESSION['email'] =$user['email'];
+                $_SESSION['role'] =$user['role'];
 
                 if ($user['role'] === 'admin') {
                     header("Location: admin_dashboard.php");
@@ -80,10 +78,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
     <div class="auth-footer-links">
         <p class="text-muted">Don't have an account? <a href="register.php" class="auth-link">Register here</a></p>
-        <p class="text-muted mt-8">
-            <a href="vision_mission.php" class="auth-link">Vision &amp; Mission</a> &middot;
-            <a href="contact.php" class="auth-link">Contact Us</a>
-        </p>
     </div>
 </div>
 </body>

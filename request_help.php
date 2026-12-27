@@ -117,8 +117,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 <div class="container">
     <div class="nav-links nav-links-left">
         <a href="dashboard.php">&larr; Back to Dashboard</a>
-        <a href="vision_mission.php">Vision &amp; Mission</a>
-        <a href="contact.php">Contact Us</a>
     </div>
 
     <h2>Submit a Help Request</h2>

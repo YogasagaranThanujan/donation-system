@@ -273,8 +273,6 @@ $don_summary = $don_summary_stmt->fetch();
         <div class="nav-links">
             <?php renderNotificationBell($notif_unread_count, $notif_items, false); ?>
             <a href="index.php">View Portal</a>
-            <a href="vision_mission.php">Vision &amp; Mission</a>
-            <a href="contact.php">Contact Us</a>
             <a href="donation_history.php">My Donations</a>
             <a href="logout.php" class="logout-btn">Logout</a>
         </div>

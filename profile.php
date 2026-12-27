@@ -178,8 +178,6 @@ if ($is_admin) {
             <?php if (!$is_admin): ?>
                 <a href="index.php">Portal</a>
             <?php endif; ?>
-            <a href="vision_mission.php">Vision &amp; Mission</a>
-            <a href="contact.php">Contact Us</a>
         </div>
         <?php renderNotificationBell($notif_unread_count, $notif_items, $is_admin); ?>
     </div>
@@ -252,26 +250,3 @@ if ($is_admin) {
                     </select>
                 </div>
                 <div>
-                    <label>Account Status</label>
-                    <select name="status" required>
-                        <option value="pending" <?php echo ($user['status'] ?? '') === 'pending' ? 'selected' : ''; ?>>Pending</option>
-                        <option value="approved" <?php echo ($user['status'] ?? '') === 'approved' ? 'selected' : ''; ?>>Approved</option>
-                        <option value="rejected" <?php echo ($user['status'] ?? '') === 'rejected' ? 'selected' : ''; ?>>Rejected</option>
-                    </select>
-                </div>
-            </div>
-        <?php endif; ?>
-
-        <div class="form-group">
-            <label>New Password (Leave blank to keep current password)</label>
-            <input type="password" name="password" placeholder="Enter new password only if changing">
-        </div>
-
-        <button type="submit" class="btn-success btn-block">
-            <?php echo $is_admin ? 'Save Profile Changes' : 'Submit Profile Changes for Approval'; ?>
-        </button>
-    </form>
-</div>
-<?php renderFloatingHelpButton($admin_contact_email); ?>
-</body>
-</html>
